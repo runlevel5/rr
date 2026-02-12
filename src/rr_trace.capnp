@@ -265,6 +265,7 @@ enum Arch {
   x86 @0;
   x8664 @1;
   aarch64 @2;
+  ppc64le @3;
 }
 
 struct Registers {

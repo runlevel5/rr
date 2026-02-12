@@ -106,6 +106,7 @@ CHECK_ELF(ELFCLASS64 == ELFCLASS::CLASS64);
 
 CHECK_ELF(EM_386 == EM::I386);
 CHECK_ELF(EM_X86_64 == EM::X86_64);
+CHECK_ELF(EM_PPC64 == EM::PPC64);
 
 CHECK_ELF(ELFDATA2LSB == ELFENDIAN::DATA2LSB);
 
@@ -119,6 +120,10 @@ int to_audit_arch(SupportedArch arch) {
     case aarch64:
       return AUDIT_ARCH_AARCH64;
 #endif
+#ifdef AUDIT_ARCH_PPC64LE
+    case ppc64le:
+      return AUDIT_ARCH_PPC64LE;
+#endif
     default:
       FATAL() << "Unknown architecture";
       return 0;
@@ -129,6 +134,8 @@ static const uint8_t int80_insn[] = { 0xcd, 0x80 };
 static const uint8_t sysenter_insn[] = { 0x0f, 0x34 };
 static const uint8_t syscall_insn[] = { 0x0f, 0x05 };
 static const uint8_t svc0_insn[] = { 0x1, 0x0, 0x0, 0xd4 };
+// PPC64LE: sc instruction (opcode 0x44000002) in little-endian byte order
+static const uint8_t sc_insn[] = { 0x02, 0x00, 0x00, 0x44 };
 
 bool get_syscall_instruction_arch(Task* t, remote_code_ptr ptr,
                                   SupportedArch* arch,
@@ -191,6 +198,9 @@ bool get_syscall_instruction_arch(Task* t, remote_code_ptr ptr,
     case aarch64:
       *arch = aarch64;
       return memcmp(code.data(), svc0_insn, sizeof(svc0_insn)) == 0;
+    case ppc64le:
+      *arch = ppc64le;
+      return memcmp(code.data(), sc_insn, sizeof(sc_insn)) == 0;
     default:
       return false;
   }
@@ -209,6 +219,8 @@ vector<uint8_t> syscall_instruction(SupportedArch arch) {
       return vector<uint8_t>(syscall_insn, syscall_insn + sizeof(syscall_insn));
     case aarch64:
       return vector<uint8_t>(svc0_insn, svc0_insn + sizeof(svc0_insn));
+    case ppc64le:
+      return vector<uint8_t>(sc_insn, sc_insn + sizeof(sc_insn));
     default:
       DEBUG_ASSERT(0 && "Need to define syscall instruction");
       return vector<uint8_t>();
@@ -218,6 +230,7 @@ vector<uint8_t> syscall_instruction(SupportedArch arch) {
 static ssize_t instruction_length(SupportedArch arch) {
   switch (arch) {
     case aarch64:
+    case ppc64le:
       return 4;
     default:
       // x86 and x86_64 must be handled in the caller.

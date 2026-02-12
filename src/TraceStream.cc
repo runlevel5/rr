@@ -257,6 +257,8 @@ static trace::Arch to_trace_arch(SupportedArch arch) {
       return trace::Arch::X8664;
     case aarch64:
       return trace::Arch::AARCH64;
+    case ppc64le:
+      return trace::Arch::PPC64LE;
     default:
       FATAL() << "Unknown arch";
       return trace::Arch::X86;
@@ -275,6 +277,8 @@ static SupportedArch from_trace_arch(trace::Arch arch) {
       return x86_64;
     case trace::Arch::AARCH64:
       return aarch64;
+    case trace::Arch::PPC64LE:
+      return ppc64le;
     default:
       FATAL() << "Unknown arch";
       return x86;
@@ -612,6 +616,11 @@ TraceFrame TraceReader::read_frame(FrameTime skip_before) {
         fmt = ExtraRegisters::XSAVE;
         break;
       case aarch64:
+        fmt = ExtraRegisters::NT_FPR;
+        break;
+      case ppc64le:
+        // TODO: Define a proper PPC64LE extra registers format for
+        // combined FPR + VMX + VSX state. Using NT_FPR as placeholder.
         fmt = ExtraRegisters::NT_FPR;
         break;
     }

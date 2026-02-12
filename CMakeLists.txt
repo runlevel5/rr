@@ -100,6 +100,12 @@ if (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "aarch64")
   set(PRELOAD_LIBRARY_PAGE_SIZE 65536)
   set(VDSO_NAME "LINUX_2.6.39")
   set(VDSO_SYMBOLS "__kernel_clock_getres; __kernel_rt_sigreturn; __kernel_gettimeofday; __kernel_clock_gettime;")
+elseif(${CMAKE_SYSTEM_PROCESSOR} MATCHES "ppc64le|ppc64|powerpc64le|powerpc64")
+  set(has_syscallbuf true)
+  set(supports32bit false)
+  set(PRELOAD_LIBRARY_PAGE_SIZE 65536)
+  set(VDSO_NAME "LINUX_2.6.15")
+  set(VDSO_SYMBOLS "__kernel_clock_getres; __kernel_rt_sigreturn; __kernel_gettimeofday; __kernel_clock_gettime; __kernel_get_tbfreq; __kernel_sync_dicache;")
 elseif(${CMAKE_SYSTEM_PROCESSOR} MATCHES i386|i686|x86|x86_64)
   set(x86ish true)
   set(has_syscallbuf true)
@@ -596,6 +602,9 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/rr_trace.capnp.h"
 
 if (${CMAKE_SYSTEM_PROCESSOR} STREQUAL "aarch64")
   set(BLAKE_ARCH_DIR third-party/blake2/neon)
+elseif(${CMAKE_SYSTEM_PROCESSOR} MATCHES "ppc64le|ppc64|powerpc64le|powerpc64")
+  # TODO: Add PPC64LE VSX-optimized BLAKE2 implementation in third-party/blake2/vsx/
+  set(BLAKE_ARCH_DIR third-party/blake2/ref)
 else()
   set(BLAKE_ARCH_DIR third-party/blake2/sse)
 endif()
@@ -833,6 +842,8 @@ set(RR_GDB_RESOURCES
   aarch64-core.xml
   aarch64-fpu.xml
   aarch64-pauth.xml
+  power64-core.xml
+  power64-fpu.xml
 )
 foreach(file ${RR_GDB_RESOURCES})
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/third-party/gdb/${file}"

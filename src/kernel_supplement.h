@@ -27,6 +27,15 @@ namespace rr {
  * across architectures; those definitions belong in kernel_abi.h.
  */
 
+// On PPC64LE, <asm/ptrace.h> (pulled in by <signal.h>) defines PTRACE_GETREGS,
+// PTRACE_GETFPREGS, and PTRACE_SETFPREGS as macros. We need to undefine them
+// so our enum can use these names.
+#ifdef __powerpc64__
+#undef PTRACE_GETREGS
+#undef PTRACE_GETFPREGS
+#undef PTRACE_SETFPREGS
+#endif
+
 #define KERNEL_CONSTANT(constant) \
   constant = KernelConstants::constant
 

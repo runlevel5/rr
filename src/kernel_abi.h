@@ -13,12 +13,21 @@
 
 #undef loff_t
 
+// On PPC64LE, <asm/ptrace.h> (pulled in by <signal.h>) defines PTRACE_GETREGS,
+// PTRACE_GETFPREGS, and PTRACE_SETFPREGS as macros. We need to undefine them
+// so our KernelConstants struct can declare them as proper constants.
+#ifdef __powerpc64__
+#undef PTRACE_GETREGS
+#undef PTRACE_GETFPREGS
+#undef PTRACE_SETFPREGS
+#endif
+
 namespace rr {
 
 class remote_code_ptr;
 class Task;
 
-enum SupportedArch { x86, x86_64, aarch64, SupportedArch_MAX = aarch64 };
+enum SupportedArch { x86, x86_64, aarch64, ppc64le, SupportedArch_MAX = ppc64le };
 
 #if defined(__i386__)
 const SupportedArch RR_NATIVE_ARCH = SupportedArch::x86;
@@ -26,6 +35,8 @@ const SupportedArch RR_NATIVE_ARCH = SupportedArch::x86;
 const SupportedArch RR_NATIVE_ARCH = SupportedArch::x86_64;
 #elif defined(__aarch64__)
 const SupportedArch RR_NATIVE_ARCH = SupportedArch::aarch64;
+#elif defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
+const SupportedArch RR_NATIVE_ARCH = SupportedArch::ppc64le;
 #else
 #error need to define new SupportedArch enum
 #endif
@@ -198,6 +209,7 @@ enum ELFCLASS { CLASSNONE = 0, CLASS32 = 1, CLASS64 = 2 };
 enum ELFENDIAN { DATA2LSB = 1 };
 enum EM {
   I386 = 3,
+  PPC64 = 21,
   X86_64 = 62,
   AARCH64 = 183
 };
@@ -2673,6 +2685,113 @@ struct ARM64Arch : public GenericArch<SupportedArch::aarch64, WordSize64Defs> {
   };
 };
 
+struct PPC64LEArch : public GenericArch<SupportedArch::ppc64le, WordSize64Defs> {
+  typedef PPC64LEArch Arch64;
+
+  // POWER9 with radix MMU supports 52-bit effective addresses, but the
+  // default user-space virtual address size is typically 46 bits.
+  static const uint8_t default_virtual_address_size = 46;
+
+  static const size_t elfmachine = EM::PPC64;
+  static const size_t elfendian = ELFENDIAN::DATA2LSB;
+
+  static const MmapCallingSemantics mmap_semantics = RegisterArguments;
+  static const CloneTLSType clone_tls_type = PthreadStructurePointer;
+  static const CloneParameterOrdering clone_parameter_ordering =
+      FlagsStackParentTLSChild;
+  static const SelectCallingSemantics select_semantics =
+      SelectRegisterArguments;
+
+  // PPC64LE uses the generic/asm-generic syscall table (like aarch64)
+#include "SyscallEnumsGeneric.generated"
+
+  // Architecture specific ptrace commands
+  // These match the kernel's values from arch/powerpc/include/uapi/asm/ptrace.h
+  static const int PTRACE_SYSEMU = 0x1d;
+  static const int PTRACE_SYSEMU_SINGLESTEP = 0x1e;
+
+  // Matches kernel's struct pt_regs (arch/powerpc/include/uapi/asm/ptrace.h)
+  // This is the layout returned by PTRACE_GETREGSET with NT_PRSTATUS
+  struct user_regs_struct {
+    uint64_t gpr[32];      // General purpose registers r0-r31
+    uint64_t nip;          // Next instruction pointer (PC)
+    uint64_t msr;          // Machine state register
+    uint64_t orig_gpr3;    // Original r3 (for syscall restart)
+    uint64_t ctr;          // Count register
+    uint64_t link;         // Link register (return address)
+    uint64_t xer;          // Fixed-point exception register
+    uint64_t ccr;          // Condition register
+    uint64_t softe;        // Soft-enabled (interrupt state)
+    uint64_t trap;         // Trap number
+    uint64_t dar;          // Data address register (fault address)
+    uint64_t dsisr;        // Data storage interrupt status register
+    uint64_t result;       // Syscall result
+  };
+
+  // Matches kernel's elf_fpregset_t for PPC64
+  // 32 FP regs (64-bit each) + FPSCR (64-bit)
+  struct user_fpregs_struct {
+    uint64_t fpr[32];      // Floating point registers f0-f31
+    uint64_t fpscr;        // Floating point status and control register
+  };
+
+  // VMX/Altivec register state (NT_PPC_VMX)
+#if defined(__i386__)
+  typedef struct {
+    uint64_t parts[2];
+  } __uint128_t;
+#endif
+  struct user_vrregs_struct {
+    __uint128_t vr[32];    // Vector registers vr0-vr31 (128-bit each)
+    __uint128_t vscr;      // Vector status and control register
+    uint32_t vrsave;       // Vector save register
+    uint32_t _pad[3];
+  };
+
+  // VSX register state (NT_PPC_VSX)
+  // The upper 64 bits of VSR0-VSR31 (lower 64 bits are in the FPRs)
+  struct user_vsxregs_struct {
+    uint64_t vsx[32];      // Upper 64 bits of VSR0-VSR31
+  };
+
+  // Signal frame structures matching kernel's
+  // arch/powerpc/include/uapi/asm/sigcontext.h
+  struct sigcontext {
+    uint64_t _unused[4];
+    int32_t signal;
+    int32_t _pad0;
+    uint64_t handler;
+    uint64_t oldmask;
+    ptr<void> regs;        // Points to pt_regs in the signal frame
+    uint64_t gp_regs[48];  // GP regs + nip, msr, orig_gpr3, ctr, link, xer,
+                           // ccr, softe, trap, dar, dsisr, result
+    uint64_t fp_regs[33];  // FP regs + fpscr
+    // VMX/VSX state follows optionally
+  };
+
+  struct ucontext {
+    unsigned long uc_flags;
+    ptr<ucontext> uc_link;
+    stack_t uc_stack;
+    kernel_sigset_t uc_sigmask;
+    uint8_t __unused1[1024 / 8 - sizeof(kernel_sigset_t)];
+    // sigcontext is embedded via uc_mcontext pointer on PPC64LE
+    ptr<void> uc_mcontext;
+    // Additional space for VMX/VSX state
+    uint8_t __reserved[4096];
+  };
+
+  struct rt_sigframe {
+    siginfo_t info;
+    struct ucontext uc;
+    // On PPC64LE the signal trampoline and additional state follow
+  };
+
+  // PPC64LE-specific: no ethtool_rx_flow_spec or ethtool_rxnfc verification
+  // needed here since they're verified by the GenericArch base. We only add
+  // them if the host is ppc64le and we can verify against system headers.
+};
+
 #define RR_ARCH_FUNCTION(f, arch, args...)                                     \
   switch (arch) {                                                              \
     default:                                                                   \
@@ -2684,6 +2803,8 @@ struct ARM64Arch : public GenericArch<SupportedArch::aarch64, WordSize64Defs> {
       return f<rr::X64Arch>(args);                                             \
     case aarch64:                                                              \
       return f<rr::ARM64Arch>(args);                                           \
+    case ppc64le:                                                              \
+      return f<rr::PPC64LEArch>(args);                                         \
   }
 
 #include "SyscallHelperFunctions.generated"
@@ -2753,6 +2874,8 @@ typedef X86Arch NativeArch;
 typedef X64Arch NativeArch;
 #elif defined(__aarch64__)
 typedef ARM64Arch NativeArch;
+#elif defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
+typedef PPC64LEArch NativeArch;
 #else
 #error need to define new NativeArch
 #endif

@@ -655,6 +655,8 @@ SupportedArch ElfFileReader::identify_arch(ScopedFd& fd) {
   switch (buf[18] | (buf[19] << 8)) {
     case 0x03:
       return x86;
+    case 0x15: // EM_PPC64 — only little-endian reaches here (buf[5] check above)
+      return ppc64le;
     case 0x3e:
       return x86_64;
     default:
