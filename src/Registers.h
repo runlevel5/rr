@@ -444,6 +444,11 @@ public:
     DEBUG_ASSERT(arch() == ppc64le);
     return u.ppc64leregs.msr;
   }
+
+  uintptr_t ppc64le_lr() const {
+    DEBUG_ASSERT(arch() == ppc64le);
+    return u.ppc64leregs.link;
+  }
   // End of ppc64le specific accessors
 
   /**

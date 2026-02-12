@@ -143,6 +143,11 @@ void Task::reenable_cpuid_tsc() {
     remote.syscall(syscall_number_for_prctl(arch()),
                    PR_SET_TSC, PR_TSC_ENABLE);
   }
+  if (arch() == ppc64le) {
+    // PPC64LE timebase (mftb) needs re-enabling on detach, same as aarch64.
+    remote.syscall(syscall_number_for_prctl(arch()),
+                   PR_SET_TSC, PR_TSC_ENABLE);
+  }
 }
 
 void Task::wait_exit() {
@@ -1135,6 +1140,16 @@ void Task::post_exec_syscall(const std::string& original_exe_file) {
                    "recommended to upgrade to kernel version 6.12";
     }
   }
+  if (arch() == ppc64le) {
+    // PPC64LE timebase (mftb/mfspr TBR) needs trapping for deterministic
+    // replay. PR_SET_TSC support on PPC64LE requires kernel 6.12+.
+    if (remote.syscall(syscall_number_for_prctl(remote.task()->arch()),
+                       PR_SET_TSC, PR_TSC_SIGSEGV, 0, 0) != 0) {
+      LOG(warn) << "Missing kernel support for PR_SET_TSC; timebase "
+                   "accesses will not be replayed deterministically. It is "
+                   "recommended to upgrade to kernel version 6.12";
+    }
+  }
 }
 
 bool Task::execed() const { return tg->execed; }
@@ -1430,6 +1445,16 @@ TrapReasons Task::compute_trap_reasons() {
     reasons.watchpoint =
         as->has_any_watchpoint_changes() || (DS_WATCHPOINT_ANY & status);
   } else if (arch() == aarch64) {
+    reasons.watchpoint = false;
+    reasons.singlestep = si.si_code == TRAP_TRACE;
+    reasons.watchpoint = si.si_code == TRAP_HWBKPT;
+    if (reasons.watchpoint) {
+      as->notify_watchpoint_fired(0, remote_ptr<void>((uintptr_t)si.si_addr),
+          is_singlestep_resume(how_last_execution_resumed)
+              ? address_of_last_execution_resume : nullptr);
+    }
+  } else if (arch() == ppc64le) {
+    // PPC64LE uses the same si_code values as aarch64 for SIGTRAP
     reasons.watchpoint = false;
     reasons.singlestep = si.si_code == TRAP_TRACE;
     reasons.watchpoint = si.si_code == TRAP_HWBKPT;

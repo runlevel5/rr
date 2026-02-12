@@ -139,6 +139,13 @@ static bool looks_like_syscall_entry(RecordTask* t) {
         t->ip_at_last_syscall_entry == t->regs().ip()) {
       return !t->last_syscall_entry_recorded;
     }
+  } else if (t->arch() == ppc64le) {
+    // PPC64LE also counts all taken branches (like aarch64), so use
+    // the same tick/ip tracking approach to detect syscall entries.
+    if (t->ticks_at_last_syscall_entry == t->tick_count() &&
+        t->ip_at_last_syscall_entry == t->regs().ip()) {
+      return !t->last_syscall_entry_recorded;
+    }
   }
   // Getting a sched event here is better than a spurious syscall event.
   // Syscall entry does not cause visible register modification, so upon
@@ -217,6 +224,19 @@ static bool handle_ptrace_exit_event(RecordTask* t) {
               // `apply_syscall_entry_regs` is called when we enter the syscall
               // and `x8` still holds the correct syscall number
               // when we hit the process exit stop.
+              ASSERT(t, r.original_syscallno() == r.syscallno())
+                << "syscallno not saved by syscall enter handler: " << r;
+              r.set_arg1(r.orig_arg1());
+            } else {
+              r.set_original_syscallno(r.syscallno());
+            }
+          } else if (t->arch() == ppc64le) {
+            // PPC64LE has the same 3-case problem as aarch64:
+            // r3 is both arg1 and result, r0 is syscall number.
+            // Same approach: use saved orig_arg1 (orig_gpr3) if we saw
+            // the syscall entry, otherwise save syscallno now.
+            if (t->ticks_at_last_syscall_entry == t->tick_count() &&
+                t->ip_at_last_syscall_entry == r.ip()) {
               ASSERT(t, r.original_syscallno() == r.syscallno())
                 << "syscallno not saved by syscall enter handler: " << r;
               r.set_arg1(r.orig_arg1());
@@ -1097,6 +1117,16 @@ static void maybe_discard_syscall_interruption(RecordTask* t, intptr_t ret) {
       return;
     }
     syscall_not_restarted(t);
+  } else if (t->arch() == aarch64 || t->arch() == ppc64le) {
+    // On aarch64 and ppc64le, the kernel modifies registers before the signal
+    // stop (restores arg1, decrements PC). If we reach here with ret >= 0,
+    // the syscall is being restarted. Verify by checking the IP.
+    SupportedArch arch;
+    if (get_syscall_instruction_arch(t, t->regs().ip(), &arch) && arch == t->arch() &&
+        (syscallno == ret || is_restart_syscall_syscall(ret, t->ev().Syscall().arch()))) {
+      return;
+    }
+    syscall_not_restarted(t);
   }
 }
 
@@ -1472,6 +1502,10 @@ static void setup_sigframe_siginfo_arch(RecordTask* t,
     case aarch64:
       dest = t->regs().x(1);
       break;
+    case ppc64le:
+      // On PPC64LE, r4 holds the siginfo pointer for rt_sigaction handlers
+      dest = t->regs().arg2();
+      break;
     default:
       DEBUG_ASSERT(0 && "Unknown architecture");
       break;
@@ -1698,6 +1732,17 @@ bool RecordSession::signal_state_changed(RecordTask* t, StepState* step_state) {
         regs.set_arg1(syscall_regs.orig_arg1());
         t->record_event(t->ev(), RecordTask::FLUSH_SYSCALLBUF,
                         RecordTask::ALLOW_RESET_SYSCALLBUF, &regs);
+      } else if (t->arch() == ppc64le && t->status().is_syscall() &&
+          t->prev_ev() && t->prev_ev()->type() == EV_SYSCALL_INTERRUPTION) {
+        // PPC64LE has the same behavior as aarch64: kernel modifies registers
+        // (r3 clobbered with return value, NIP advanced past sc) before
+        // the signal stop, so we need to fix them up.
+        auto regs = t->regs();
+        auto &syscall_regs = t->prev_ev()->Syscall().regs;
+        regs.set_ip(syscall_regs.ip().decrement_by_syscall_insn_length(t->arch()));
+        regs.set_arg1(syscall_regs.orig_arg1());
+        t->record_event(t->ev(), RecordTask::FLUSH_SYSCALLBUF,
+                        RecordTask::ALLOW_RESET_SYSCALLBUF, &regs);
       } else {
         t->record_current_event();
       }
@@ -1736,6 +1781,8 @@ bool RecordSession::signal_state_changed(RecordTask* t, StepState* step_state) {
                           xsave_area_size();
         } else if (t->arch() == aarch64) {
           sigframe_size = sizeof(ARM64Arch::rt_sigframe);
+        } else if (t->arch() == ppc64le) {
+          sigframe_size = sizeof(PPC64LEArch::rt_sigframe);
         } else {
           DEBUG_ASSERT(0 && "Add sigframe size for your architecture here");
         }
@@ -1815,11 +1862,11 @@ bool RecordSession::signal_state_changed(RecordTask* t, StepState* step_state) {
               r.set_syscallno(syscall_number_for_restart_syscall(t->arch()));
               break;
           }
-          // On aarch64, the kernel modifies the registers before the signal stop.
-          // so we should not decrement the pc again or we'll rerun the instruction
-          // before the syscall.
+          // On aarch64 and ppc64le, the kernel modifies the registers before
+          // the signal stop, so we should not decrement the pc again or we'll
+          // rerun the instruction before the syscall.
           // [1] https://github.com/torvalds/linux/blob/caffb99b6929f41a69edbb5aef3a359bf45f3315/arch/arm64/kernel/signal.c#L855-L862
-          if (t->arch() != aarch64)
+          if (t->arch() != aarch64 && t->arch() != ppc64le)
             r.set_ip(r.ip().decrement_by_syscall_insn_length(t->arch()));
           // Now that we've mucked with the registers, we can't switch tasks. That
           // could allow more signals to be generated, breaking our assumption

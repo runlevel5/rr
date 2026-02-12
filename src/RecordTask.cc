@@ -1650,6 +1650,10 @@ bool RecordTask::is_in_syscallbuf() {
     if (arch() == aarch64) {
       addr = regs().x(30);
     }
+    else if (arch() == ppc64le) {
+      // PPC64LE's link register holds the return address, like aarch64's x30
+      addr = regs().ppc64le_lr();
+    }
     else {
       ASSERT(this, is_x86ish(arch())) << "Unknown architecture";
       addr = read_ptr(this, regs().sp(), &ok);
