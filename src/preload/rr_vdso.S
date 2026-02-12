@@ -157,6 +157,37 @@ STARTPROC_GLOBAL(__kernel_clock_gettime)
 SYSCALL(113)
 CFI_ENDPROC
 
+#elif defined(__powerpc64__)
+
+.section .vdso.text, "a", @progbits
+PAGE_ALIGN
+
+/* PPC64LE vDSO stubs use __kernel_ prefix like the real kernel vDSO.
+   Uses generic syscall numbers (same as aarch64).
+   PPC64LE syscall convention: r0=syscallno, r3-r8=args, sc instruction. */
+#define SYSCALL(which)          \
+        li      0, which;       \
+        sc;                     \
+        blr
+
+STARTPROC_GLOBAL(__kernel_clock_getres)
+SYSCALL(114)
+CFI_ENDPROC
+STARTPROC_GLOBAL(__kernel_rt_sigreturn)
+SYSCALL(139)
+CFI_ENDPROC
+STARTPROC_GLOBAL(__kernel_gettimeofday)
+SYSCALL(169)
+CFI_ENDPROC
+STARTPROC_GLOBAL(__kernel_clock_gettime)
+SYSCALL(113)
+CFI_ENDPROC
+STARTPROC_GLOBAL(__kernel_get_tbfreq)
+/* get_tbfreq is a PPC64-specific vDSO call; just return 0 */
+li      3, 0
+blr
+CFI_ENDPROC
+
 #else
 
 #error "VDSO Hooks not defined for this platform"

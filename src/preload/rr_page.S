@@ -62,6 +62,19 @@
 #define PAGE_ALIGN \
     .align 16
 #define PRELOAD_LIBRARY_PAGE_SIZE 0x10000
+#elif defined(__powerpc64__)
+#define CALL \
+    sc; \
+    blr
+#define NOCALL \
+    li 3, 0; \
+    blr
+#define TRAP \
+    trap; \
+    blr
+#define PAGE_ALIGN \
+    .p2align 16
+#define PRELOAD_LIBRARY_PAGE_SIZE 0x10000
 #endif
 
 .section .sh_placeholder, "a"

@@ -47,6 +47,14 @@ void assert_prerequisites(bool use_syscall_buffer) {
               << "filtering; please use the -n option";
     }
   }
+
+#if defined(__powerpc64__)
+  if (page_size() != 65536) {
+    FATAL() << "rr on ppc64le requires a 64KB-page kernel "
+            << "(CONFIG_PPC_64K_PAGES=y). "
+            << "Detected page size: " << page_size() << " bytes.";
+  }
+#endif
 }
 
 void print_version(FILE* out) { fprintf(out, "rr version %s %s\n", RR_VERSION, EXTRA_VERSION_STRING); }

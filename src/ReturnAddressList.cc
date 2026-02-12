@@ -68,6 +68,15 @@ template <> void return_addresses_arch<ARM64Arch>(ReturnAddressList* result, Tas
   }
 }
 
+template <> void return_addresses_arch<PPC64LEArch>(ReturnAddressList* result, Task*) {
+  // On ppc64le, we track taken branches via PMU, so tracking return addresses
+  // should not be necessary (same approach as aarch64).
+  DEBUG_ASSERT(ReturnAddressList::PPC64LE_COUNT == 0);
+  for (size_t i = 0; i < array_length(result->addresses); ++i) {
+    result->addresses[i] = nullptr;
+  }
+}
+
 static void compute_return_addresses(ReturnAddressList* result, Task* t) {
   RR_ARCH_FUNCTION(return_addresses_arch, t->arch(), result, t);
 }

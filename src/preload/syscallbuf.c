@@ -275,6 +275,35 @@ static void local_memcpy(void* dest, const void* source, int n) {
                        : "+r"(dest), "+r"(source), "+r"(n_long), "=&r"(c1), "=&r"(c2)
                        :
                        : "cc", "memory");
+#elif defined(__powerpc64__)
+  long c1;
+  long n_long = n;
+  /* Copy 8 bytes at a time, then handle the tail byte-by-byte */
+  __asm__ __volatile__("cmpdi %2, 8\n\t"
+                       "blt 2f\n"
+                       "1:\n\t"
+                       "ld %3, 0(%1)\n\t"
+                       "std %3, 0(%0)\n\t"
+                       "addi %0, %0, 8\n\t"
+                       "addi %1, %1, 8\n\t"
+                       "addi %2, %2, -8\n\t"
+                       "cmpdi %2, 8\n\t"
+                       "bge 1b\n"
+                       "2:\n\t"
+                       "cmpdi %2, 0\n\t"
+                       "beq 4f\n"
+                       "3:\n\t"
+                       "lbz %3, 0(%1)\n\t"
+                       "stb %3, 0(%0)\n\t"
+                       "addi %0, %0, 1\n\t"
+                       "addi %1, %1, 1\n\t"
+                       "addi %2, %2, -1\n\t"
+                       "cmpdi %2, 0\n\t"
+                       "bne 3b\n"
+                       "4:\n\t"
+                       : "+r"(dest), "+r"(source), "+r"(n_long), "=&r"(c1)
+                       :
+                       : "cc", "memory");
 #else
 #error Unknown architecture
 #endif
@@ -313,6 +342,35 @@ static void local_memset(void* dest, uint8_t c, int n) {
                        "b.ne 3b\n"
                        "4:\n\t"
                        : "+r"(c), "+r"(dest), "+r"(n_long), "=x"(v1), "=r"(n2)
+                       :
+                       : "cc", "memory");
+#elif defined(__powerpc64__)
+  long n_long = n;
+  /* Set 8 bytes at a time by splatting the byte, then handle remainder */
+  long splat;
+  __asm__ __volatile__(/* Splat byte to all 8 positions in a 64-bit register */
+                       "rlwimi %3, %0, 8, 16, 23\n\t"
+                       "rlwimi %3, %3, 16, 0, 15\n\t"
+                       "rldimi %3, %3, 32, 0\n\t"
+                       "cmpdi %2, 8\n\t"
+                       "blt 2f\n"
+                       "1:\n\t"
+                       "std %3, 0(%1)\n\t"
+                       "addi %1, %1, 8\n\t"
+                       "addi %2, %2, -8\n\t"
+                       "cmpdi %2, 8\n\t"
+                       "bge 1b\n"
+                       "2:\n\t"
+                       "cmpdi %2, 0\n\t"
+                       "beq 4f\n"
+                       "3:\n\t"
+                       "stb %0, 0(%1)\n\t"
+                       "addi %1, %1, 1\n\t"
+                       "addi %2, %2, -1\n\t"
+                       "cmpdi %2, 0\n\t"
+                       "bne 3b\n"
+                       "4:\n\t"
+                       : "+r"(c), "+r"(dest), "+r"(n_long), "=&r"(splat)
                        :
                        : "cc", "memory");
 #else
@@ -509,6 +567,22 @@ static long untraced_syscall_full(int syscallno, long a0, long a1, long a2,
           "subs %1, xzr, xzr\n\t" // clear tmp_in_replay and flag
           "mov %2, xzr\n\t" // clear tmp
           : "+r"(ret), "+r"(globals_in_replay), "+r"(rec_ret)
+          :
+          : "cc");
+#elif defined(__powerpc64__)
+  unsigned char *globals_in_replay = rr_page_replay_flag_addr();
+  long *rec_ret = &rec->ret;
+  long tmp;
+  __asm__("lbz %3, 0(%1)\n\t"    // tmp = *rr_page_replay_flag_addr()
+          "ld %2, 0(%2)\n\t"      // rec_ret_val = rec->ret
+          "cmpdi %3, 0\n\t"
+          "beq 1f\n\t"
+          "mr %0, %2\n"           // ret = rec_ret_val (if in replay)
+          "1:\n\t"
+          "li %1, 0\n\t"          // clear globals_in_replay
+          "li %2, 0\n\t"          // clear rec_ret
+          "li %3, 0\n\t"          // clear tmp
+          : "+r"(ret), "+r"(globals_in_replay), "+r"(rec_ret), "=&r"(tmp)
           :
           : "cc");
 #else
@@ -1082,6 +1156,12 @@ static void __attribute__((constructor)) init_process(void) {
   struct syscall_patch_hook syscall_patch_hooks[] = {
     { 0, 4, { 0x01, 0, 0, 0xd4 }, (uintptr_t)_syscall_hook_trampoline_raw }
   };
+#elif defined(__powerpc64__)
+  extern RR_HIDDEN void _syscall_hook_trampoline_raw(void);
+  struct syscall_patch_hook syscall_patch_hooks[] = {
+    /* sc instruction in little-endian: 0x44000002 -> bytes 0x02, 0x00, 0x00, 0x44 */
+    { 0, 4, { 0x02, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw }
+  };
 #endif
 
   assert(sizeof(struct preload_thread_locals) <= PRELOAD_THREAD_LOCALS_SIZE);
@@ -1392,6 +1472,10 @@ static void force_tick(void) {
 #elif defined(__aarch64__)
   __asm__ __volatile__("cbz xzr, 1f\n"
                        "1:");
+#elif defined(__powerpc64__)
+  /* A conditional branch that always falls through, forcing a tick */
+  __asm__ __volatile__("beq 1f\n"
+                       "1:");
 #else
 #error Unknown architecture
 #endif
@@ -1430,6 +1514,25 @@ static void __attribute__((noinline)) do_breakpoint(size_t value)
                        "ldr %0, [%0]\n\t"
                        "subs %0, xzr, xzr\n\t"
                        "mov %1, xzr\n\t"
+                       : "+r"(value), "+r"(breakpoint_value_addr),
+                         "+r"(safe_value), "+r"(unsafe_value)
+                       :
+                       : "cc", "memory");
+#elif defined(__powerpc64__)
+  __asm__ __volatile__("ld %1, 0(%1)\n\t"       // breakpoint_value_addr = *breakpoint_value_addr
+                       "cmpd %0, %1\n\t"
+                       "bne 1f\n\t"
+                       "mr %2, %3\n"             // safe_value = unsafe_value (if match)
+                       "1:\n\t"
+                       // This will segfault if `value` matches
+                       // the `breakpoint_value` set by rr.
+                       "do_breakpoint_fault_addr:\n\t"
+                       ".global do_breakpoint_fault_addr\n\t"
+                       "ld %0, 0(%2)\n\t"
+                       "li %0, 0\n\t"
+                       "li %1, 0\n\t"
+                       "li %2, 0\n\t"
+                       "li %3, 0\n\t"
                        : "+r"(value), "+r"(breakpoint_value_addr),
                          "+r"(safe_value), "+r"(unsafe_value)
                        :
@@ -1609,6 +1712,45 @@ static void memcpy_input_parameter(void* buf, void* src, int size) {
                          "+r"(size_long), "=&r"(c1), "=&r"(c2), "+r"(globals_in_replay)
                        :
                        : "cc", "memory");
+#elif defined(__powerpc64__)
+  long c1;
+  long size_long = size;
+  unsigned char *globals_in_replay = rr_page_replay_flag_addr();
+  /* During replay, copy from buf to buf (self-copy) instead of src to buf.
+     This preserves the buffered data. */
+  __asm__ __volatile__("lbz %3, 0(%4)\n\t"      // c1 = *replay_flag
+                       "cmpdi %3, 0\n\t"
+                       "beq 0f\n\t"
+                       "mr %1, %0\n"             // src = buf (replay: self-copy)
+                       "0:\n\t"
+                       "cmpdi %2, 8\n\t"
+                       "blt 2f\n"
+                       "1:\n\t"
+                       "ld %3, 0(%1)\n\t"
+                       "std %3, 0(%0)\n\t"
+                       "addi %0, %0, 8\n\t"
+                       "addi %1, %1, 8\n\t"
+                       "addi %2, %2, -8\n\t"
+                       "cmpdi %2, 8\n\t"
+                       "bge 1b\n"
+                       "2:\n\t"
+                       "cmpdi %2, 0\n\t"
+                       "beq 4f\n"
+                       "3:\n\t"
+                       "lbz %3, 0(%1)\n\t"
+                       "stb %3, 0(%0)\n\t"
+                       "addi %0, %0, 1\n\t"
+                       "addi %1, %1, 1\n\t"
+                       "addi %2, %2, -1\n\t"
+                       "cmpdi %2, 0\n\t"
+                       "bne 3b\n"
+                       "4:\n\t"
+                       "li %3, 0\n\t"            // clear c1
+                       "li %1, 0\n\t"            // clear src
+                       : "+r"(buf), "+r"(src),
+                         "+r"(size_long), "=&r"(c1), "+r"(globals_in_replay)
+                       :
+                       : "cc", "memory");
 #else
 #error Unknown architecture
 #endif
@@ -1665,6 +1807,32 @@ static void copy_futex_int(uint32_t* buf, uint32_t* real) {
                        "subs %0, xzr, xzr\n\t"
                        "mov %2, xzr\n\t"
                        : "+r"(buf), "+r"(real), "+r"(globals_in_replay)
+                       :
+                       : "cc", "memory");
+#elif defined(__powerpc64__)
+  unsigned char *globals_in_replay = rr_page_replay_flag_addr();
+  long tmp;
+  /* During recording: copy *real to both *buf and *real (i.e. store to buf).
+     During replay: copy *buf to both *buf and *real (i.e. store to real). */
+  __asm__ __volatile__("lbz %3, 0(%2)\n\t"
+                       "cmpdi %3, 0\n\t"         // eq -> record
+                       "beq 1f\n\t"
+                       "mr %2, %0\n\t"           // replay: read from buf
+                       "b 2f\n"
+                       "1:\n\t"
+                       "mr %2, %1\n"             // record: read from real
+                       "2:\n\t"
+                       "lwz %3, 0(%2)\n\t"       // tmp = *source
+                       "beq 3f\n\t"              // still recording?
+                       "mr %0, %1\n\t"           // replay: dst = real
+                       "b 4f\n"
+                       "3:\n\t"                   // record: dst = buf (already %0)
+                       "4:\n\t"
+                       "stw %3, 0(%0)\n\t"       // *dst = tmp
+                       "li %0, 0\n\t"
+                       "li %2, 0\n\t"
+                       "li %3, 0\n\t"
+                       : "+r"(buf), "+r"(real), "+r"(globals_in_replay), "=&r"(tmp)
                        :
                        : "cc", "memory");
 #else

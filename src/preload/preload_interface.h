@@ -129,6 +129,9 @@ static inline const char* extract_file_name(const char* s) {
 #ifdef __aarch64__
 #define PRELOAD_LIBRARY_PAGE_SIZE 65536
 #elif defined(__powerpc64__)
+/* PPC64LE requires a 64KB-page kernel (CONFIG_PPC_64K_PAGES=y).
+   Most distros (Fedora, RHEL, SLES, Ubuntu) default to 64KB pages on ppc64le.
+   Running rr on a 4KB-page ppc64le kernel is NOT supported. */
 #define PRELOAD_LIBRARY_PAGE_SIZE 65536
 #else
 #define PRELOAD_LIBRARY_PAGE_SIZE 4096

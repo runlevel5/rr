@@ -254,13 +254,20 @@ int sched_yield(void) {
                        "1:\n\t"
                        "svc 0\n"
                        :: "r"(x8) : "x0", "x30"); // x30 = lr
+#elif defined(__powerpc64__)
+  register long r0 __asm__("r0") = SYS_sched_yield;
+  /* Use a nop before sc so the pattern doesn't match normal sc patching.
+     The nop ensures this sc won't be hooked by the syscall buffer. */
+  __asm__ __volatile__("nop\n\t"
+                       "sc\n"
+                       :: "r"(r0) : "r3", "cr0", "lr", "ctr");
 #else
 #error "Unknown architecture"
 #endif
   return 0;
 }
 
-#ifndef __aarch64__
+#if !defined(__aarch64__) && !defined(__powerpc64__)
 
 /**
  * glibc geteuid() can be compiled to instructions ending in "syscall; ret"

@@ -121,6 +121,7 @@ string ptrace_req_name(int request) {
 template string ptrace_req_name<X86Arch>(int request);
 template string ptrace_req_name<X64Arch>(int request);
 template string ptrace_req_name<ARM64Arch>(int request);
+template string ptrace_req_name<PPC64LEArch>(int request);
 
 string signal_name(int sig) {
   /* strsignal() would be nice to use here, but it provides TMI. */

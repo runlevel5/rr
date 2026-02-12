@@ -154,6 +154,11 @@ enum CpuMicroarch {
   AppleM2Blizzard,
   AppleM2Avalanche,
   LastARM = AppleM2Avalanche,
+  FirstPPC64,
+  IBMPower8 = FirstPPC64,
+  IBMPower9,
+  IBMPower10,
+  LastPPC64 = IBMPower10,
 };
 
 /*
@@ -303,6 +308,12 @@ static const PmuConfig pmu_configs[] = {
     "apple_blizzard_pmu", 0x8c, -1, -1 },
   { AppleM2Avalanche, "Apple M2 Avalanche", 0x90, 0, 0, 1000, PMU_TICKS_TAKEN_BRANCHES,
     "apple_avalanche_pmu", 0x8c, -1, -1 },
+  // PPC64LE: PM_BR_TAKEN_CMPL counts retired taken branches.
+  // POWER8 uses event code 0x10012, POWER9/10 use 0x200fa.
+  // These are raw events (PERF_TYPE_RAW).
+  { IBMPower8, "IBM POWER8", 0x10012, 0, 0, 10000, PMU_TICKS_TAKEN_BRANCHES },
+  { IBMPower9, "IBM POWER9", 0x200fa, 0, 0, 10000, PMU_TICKS_TAKEN_BRANCHES },
+  { IBMPower10, "IBM POWER10", 0x200fa, 0, 0, 10000, PMU_TICKS_TAKEN_BRANCHES },
 };
 
 #define RR_SKID_MAX 10000
@@ -491,6 +502,8 @@ struct CPUInfo {
 #include "PerfCounters_x86.h"
 #elif defined(__aarch64__)
 #include "PerfCounters_aarch64.h"
+#elif defined(__powerpc64__)
+#include "PerfCounters_ppc64le.h"
 #else
 #error Must define microarchitecture detection code for this architecture
 #endif
