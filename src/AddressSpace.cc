@@ -29,6 +29,8 @@ namespace rr {
 
 static const uint8_t x86_breakpoint_insn[] = { 0xcc }; // int $3
 static const uint8_t arm64_breakpoint_insn[4] = {0x0, 0x0, 0x20, 0xd4}; // brk #0
+// PPC64LE: trap instruction (tw 31,0,0 = 0x7fe00008), little-endian byte order
+static const uint8_t ppc64le_breakpoint_insn[4] = {0x08, 0x00, 0xe0, 0x7f};
 
 static const uint8_t *breakpoint_insn(SupportedArch arch) {
   switch (arch) {
@@ -37,6 +39,8 @@ static const uint8_t *breakpoint_insn(SupportedArch arch) {
       return x86_breakpoint_insn;
     case aarch64:
       return arm64_breakpoint_insn;
+    case ppc64le:
+      return ppc64le_breakpoint_insn;
     default:
       DEBUG_ASSERT(0 && "Must define breakpoint insn for this architecture");
       return nullptr;
@@ -459,6 +463,9 @@ static int rr_page_syscall_stub_size(SupportedArch arch) {
     case aarch64:
       val = 8;
       break;
+    case ppc64le:
+      val = 8;
+      break;
     default:
       FATAL() << "Syscall stub size not defined for this architecture";
   }
@@ -478,8 +485,11 @@ static int rr_page_syscall_instruction_end(SupportedArch arch) {
     case aarch64:
       val = 4;
       break;
+    case ppc64le:
+      val = 4;
+      break;
     default:
-      FATAL() << "Syscall stub size not defined for this architecture";
+      FATAL() << "Syscall instruction end not defined for this architecture";
   }
   if (arch == NativeArch::arch()) {
     DEBUG_ASSERT(val == RR_PAGE_SYSCALL_INSTRUCTION_END);
@@ -768,6 +778,10 @@ bool AddressSpace::is_breakpoint_instruction(Task* t, remote_code_ptr ip) {
     case aarch64:
       return (data[0] & 0x1f) == 0 && (data[2] & 0xe0) == 0x20 &&
              data[3] == 0xd4;
+    case ppc64le:
+      // trap instruction (tw 31,0,0 = 0x7fe00008), little-endian
+      return data[0] == 0x08 && data[1] == 0x00 &&
+             data[2] == 0xe0 && data[3] == 0x7f;
     default:
       DEBUG_ASSERT(0 && "Must define breakpoint insn for this architecture");
       return false;
@@ -1324,7 +1338,7 @@ bool AddressSpace::notify_watchpoint_fired(uintptr_t debug_status,
          it.first.start() == address_of_singlestep_start.to_data_ptr<void>()) &&
          watchpoint_triggered(debug_status,
                               it.second.debug_regs_for_exec_read);
-    } else {
+    } else if (arch() == aarch64) {
       // The reported address may not match our watchpoint exactly. The ARM
       // manual specifies a number of conditions that apply to the address for
       // various types of instructions (see D2.10.5, "Determining the memory
@@ -1337,6 +1351,11 @@ bool AddressSpace::notify_watchpoint_fired(uintptr_t debug_status,
       auto slop = hit_addr.as_int() % block_size;
       auto hit_range = MemoryRange(hit_addr - slop, block_size);
       watchpoint_in_range = it.first.intersects(hit_range);
+    } else if (arch() == ppc64le) {
+      // PPC64LE DAWR (Data Address Watchpoint Register) reports the exact
+      // address that triggered the watchpoint, so we can do a direct
+      // containment check.
+      watchpoint_in_range = it.first.contains(hit_addr);
     }
     if (write_triggered || read_triggered || exec_triggered || watchpoint_in_range) {
       it.second.changed = true;
@@ -2357,7 +2376,7 @@ static MemoryRange choose_global_exclusion_range(const RecordSession* session) {
 
   const uint64_t range_size = uint64_t(4)*1024*1024*1024*1024;
   while (true) {
-    int bits = addr_bits(x86_64);
+    int bits = addr_bits(NativeArch::arch());
     uint64_t r = ((uint64_t)(uint32_t)random() << 32) | (uint32_t)random();
     uint64_t r_addr = r & ((uint64_t(1) << bits) - 1);
     r_addr = min(r_addr, (uint64_t(1) << bits) - range_size);

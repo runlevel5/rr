@@ -1978,6 +1978,21 @@ SpecialInst special_instruction_at(Task* t, remote_code_ptr ip) {
     if ((insn_word & 0xffffffe0) == 0xd53be0c0) {
       return {SpecialInstOpcode::ARM_MRS_CNTVCTSS_EL0, insn_word & 31};
     }
+  } else if (t->arch() == ppc64le) {
+    uint8_t insn[4];
+    ssize_t ret =
+        t->read_bytes_fallible(ip.to_data_ptr<uint8_t>(), sizeof(insn), insn);
+    if (ret < 0) {
+      return {SpecialInstOpcode::NONE};
+    }
+    uint32_t insn_word =
+        insn[0] | (insn[1] << 8) | (insn[2] << 16) | (insn[3] << 24);
+    // mftb rD = mfspr rD,268 = (31 << 26) | (rD << 21) | (268_spr) | (339 << 1)
+    // Mask out rD field (bits 21-25): mask = 0xfc1fffff
+    // Base encoding: 0x7c0c42e6
+    if ((insn_word & 0xfc1fffff) == 0x7c0c42e6) {
+      return {SpecialInstOpcode::PPC64_MFTB, (insn_word >> 21) & 31};
+    }
   }
   return {SpecialInstOpcode::NONE};
 }
@@ -1998,6 +2013,8 @@ size_t special_instruction_len(SpecialInstOpcode insn) {
   } else if (insn == SpecialInstOpcode::ARM_MRS_CNTFRQ_EL0 ||
              insn == SpecialInstOpcode::ARM_MRS_CNTVCT_EL0 ||
              insn == SpecialInstOpcode::ARM_MRS_CNTVCTSS_EL0) {
+    return 4;
+  } else if (insn == SpecialInstOpcode::PPC64_MFTB) {
     return 4;
   } else {
     return 0;

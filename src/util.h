@@ -493,6 +493,7 @@ enum class SpecialInstOpcode {
   X86_INT3,
   X86_PUSHF,
   X86_PUSHF16,
+  PPC64_MFTB,
 };
 
 struct SpecialInst {

@@ -171,8 +171,8 @@ AutoRemoteSyscalls::AutoRemoteSyscalls(Task* t,
 }
 
 void AutoRemoteSyscalls::setup_path(bool enable_singlestep_path) {
-#if defined(__aarch64__)
-  // XXXkhuey this fast path doesn't work on AArch64 yet, go slow instead
+#if defined(__aarch64__) || defined(__powerpc64__)
+  // This fast path doesn't work on AArch64 or PPC64LE yet, go slow instead
   enable_singlestep_path = false;
 #endif
 
@@ -874,6 +874,7 @@ int64_t AutoRemoteSyscalls::infallible_lseek_syscall(int fd, int64_t offset,
     }
     case x86_64:
     case aarch64:
+    case ppc64le:
       return infallible_syscall(syscall_number_for_lseek(arch()), fd, offset,
                                 whence);
     default:

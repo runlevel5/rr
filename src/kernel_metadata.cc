@@ -34,6 +34,7 @@ string arch_name(SupportedArch arch) {
     CASE(x86_64);
     CASE(x86);
     CASE(aarch64);
+    CASE(ppc64le);
   default:
     char buf[100];
     snprintf(buf, sizeof(buf), "Unknown architecture %d", arch);
@@ -625,6 +626,10 @@ int addr_bits(SupportedArch arch) {
     // 64-bit address space.
     case aarch64:
       return 48;
+    // PPC64LE with radix MMU typically provides 46-bit user address space.
+    // (Some configs may support 48 or 52 bits, but 46 is the common default.)
+    case ppc64le:
+      return 46;
   }
 }
 
