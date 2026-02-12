@@ -69,6 +69,7 @@ public:
   bool try_patch_syscall_x86ish(RecordTask* t, remote_code_ptr ip, bool entering_syscall,
                                 SupportedArch arch, bool &should_retry);
   bool try_patch_syscall_aarch64(RecordTask* t, remote_code_ptr ip, bool entering_syscall);
+  bool try_patch_syscall_ppc64le(RecordTask* t, remote_code_ptr ip, bool entering_syscall);
 
   /**
    * Try to patch the trapping instruction that |t| just trapped on. If this

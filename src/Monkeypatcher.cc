@@ -280,6 +280,44 @@ static remote_ptr<uint8_t> allocate_extended_jump_x86ish(
 }
 
 /**
+ * Encode a PPC64LE instruction sequence to load a 64-bit immediate `v` into
+ * register `reg`. Uses the most compact encoding possible:
+ * - 2 instructions for values fitting in 32 bits (lis + ori)
+ * - 5 instructions for full 64-bit values (lis + ori + rldicr + oris + ori)
+ */
+static void encode_immediate_ppc64le(std::vector<uint32_t> &buff,
+                                     uint8_t reg, uint64_t v)
+{
+  DEBUG_ASSERT(reg < 32);
+  uint16_t h0 = v & 0xFFFF;
+  uint16_t h1 = (v >> 16) & 0xFFFF;
+  uint16_t h2 = (v >> 32) & 0xFFFF;
+  uint16_t h3 = (v >> 48) & 0xFFFF;
+
+  if (h2 == 0 && h3 == 0) {
+    // Value fits in 32 bits: lis rD, h1; ori rD, rD, h0
+    // lis rD, imm  =  addis rD, 0, imm
+    buff.push_back((15u << 26) | (reg << 21) | (0 << 16) | h1);
+    // ori rD, rD, h0
+    buff.push_back((24u << 26) | (reg << 21) | (reg << 16) | h0);
+  } else {
+    // Full 64-bit value:
+    // lis rD, h3
+    buff.push_back((15u << 26) | (reg << 21) | (0 << 16) | h3);
+    // ori rD, rD, h2
+    buff.push_back((24u << 26) | (reg << 21) | (reg << 16) | h2);
+    // rldicr rD, rD, 32, 31  — shift left 32 bits
+    // Derived from known encoding: rldicr r12,r12,32,31 = 0x798c07c6
+    // Base (reg-independent part) = 0x780007c6
+    buff.push_back(0x780007c6 | (reg << 21) | (reg << 16));
+    // oris rD, rD, h1
+    buff.push_back((25u << 26) | (reg << 21) | (reg << 16) | h1);
+    // ori rD, rD, h0
+    buff.push_back((24u << 26) | (reg << 21) | (reg << 16) | h0);
+  }
+}
+
+/**
  * Encode the standard movz|movk sequence for moving constant `v` into register `reg`
  */
 static void encode_immediate_aarch64(std::vector<uint32_t> &buff,
@@ -459,6 +497,158 @@ static remote_ptr<uint8_t> allocate_extended_jump_aarch64(
   return jump_addr;
 }
 
+/**
+ * Encode the PPC64LE extended jump stub.
+ *
+ * The stub replaces a single `sc` instruction. When entered:
+ *   - r0 = syscall number
+ *   - LR = return address (where the patched `sc` was)
+ *
+ * Generated assembly (using r11, r12 as volatile scratch):
+ *
+ *     mflr    r12                          # save original LR
+ *     lis     r11, (stub_scratch_1 >> 16)  # load stub_scratch_1 address
+ *     ori     r11, r11, (stub_scratch_1 & 0xFFFF)
+ *     std     r12, 0(r11)                  # save LR to stub_scratch_1
+ *     [load target address into r12]       # 2-5 instructions
+ *     mtctr   r12
+ *     bctrl                                # call hook (LR = .Lreturn)
+ * .Lreturn:
+ *     b       return_addr                  # branch back to post-sc
+ *     .quad   return_addr                  # literal pool
+ *
+ * Returns the instruction index of `.Lreturn` (the `b return_addr` placeholder).
+ */
+static uint32_t encode_extended_jump_ppc64le(std::vector<uint32_t> &buff,
+                                             uint64_t target, uint64_t return_addr,
+                                             uint32_t *_retaddr_idx = nullptr)
+{
+  // stub_scratch_1 is at preload_thread_locals + 16 = 0x70010010
+  const uint64_t stub_scratch_1_addr = 0x70010010;
+
+  // mflr r12 (mfspr r12, LR): opcode=31, rD=12, spr=8 (LR), XO=339
+  // Known encoding: mflr r12 = 0x7d8802a6
+  buff.push_back(0x7d8802a6);
+
+  // lis r11, (stub_scratch_1 >> 16)
+  uint16_t ss1_hi = (stub_scratch_1_addr >> 16) & 0xFFFF;
+  uint16_t ss1_lo = stub_scratch_1_addr & 0xFFFF;
+  buff.push_back((15u << 26) | (11 << 21) | (0 << 16) | ss1_hi);
+  // ori r11, r11, (stub_scratch_1 & 0xFFFF)
+  buff.push_back((24u << 26) | (11 << 21) | (11 << 16) | ss1_lo);
+
+  // std r12, 0(r11): opcode=62, rS=12, rA=11, DS=0
+  // std encoding: (62 << 26) | (rS << 21) | (rA << 16) | (DS << 2) | 0
+  buff.push_back((62u << 26) | (12 << 21) | (11 << 16) | 0);
+
+  // Load target address (hook trampoline) into r12
+  encode_immediate_ppc64le(buff, 12, target);
+
+  // mtctr r12 (mtspr CTR, r12): opcode=31, rS=12, spr=9 (CTR), XO=467
+  // Known encoding: mtctr r12 = 0x7d8903a6
+  buff.push_back(0x7d8903a6);
+
+  // bctrl: opcode=19, XO=528, LK=1
+  // Known encoding: bctrl = 0x4e800421
+  buff.push_back(0x4e800421);
+
+  // .Lreturn: placeholder for `b return_addr`
+  uint32_t ret_idx = buff.size();
+  buff.push_back(0); // placeholder — filled by allocator
+
+  // Literal pool: return address
+  uint32_t retaddr_idx = buff.size();
+  if (_retaddr_idx)
+    *_retaddr_idx = retaddr_idx;
+  buff.resize(retaddr_idx + 2);
+  memcpy(&buff[retaddr_idx], &return_addr, 8);
+  return ret_idx;
+}
+
+// PPC64LE b/bl has a 26-bit signed immediate in units of 4 bytes (same as aarch64)
+constexpr int32_t ppc64le_b_max_offset = ((1 << 25) - 1) * 4;
+constexpr int32_t ppc64le_b_min_offset = (1 << 25) * -4;
+
+static remote_ptr<uint8_t> allocate_extended_jump_ppc64le(
+    RecordTask* t, vector<Monkeypatcher::ExtendedJumpPage>& pages,
+    remote_ptr<uint8_t> sc_ip, uint64_t to, std::vector<uint32_t> &inst_buff) {
+  uint64_t return_addr = sc_ip.as_int() + 4;
+  auto ret_idx = encode_extended_jump_ppc64le(inst_buff, to, return_addr);
+  auto total_patch_size = inst_buff.size() * 4;
+
+  Monkeypatcher::ExtendedJumpPage* page = nullptr;
+
+  // Same offset constraints as aarch64: both the forward jump (to stub) and
+  // reverse jump (back to post-sc) must be within ±32MB branch range.
+  int64_t patch_offset_min = std::max(ppc64le_b_min_offset,
+                                      -ppc64le_b_max_offset + 4 - int(ret_idx) * 4);
+  int64_t patch_offset_max = std::min(ppc64le_b_max_offset,
+                                      -ppc64le_b_min_offset + 4 - int(ret_idx) * 4);
+  for (auto& p : pages) {
+    remote_ptr<uint8_t> page_jump_start = p.addr + p.allocated;
+    int64_t offset = page_jump_start - sc_ip;
+    if (offset <= patch_offset_max && offset >= patch_offset_min &&
+        p.allocated + total_patch_size <= page_size()) {
+      page = &p;
+      break;
+    }
+  }
+
+  if (!page) {
+    uint32_t required_space = 3 * page_size();
+    remote_ptr<void> free_mem =
+        t->vm()->find_free_memory(t, required_space,
+                                  t->vm()->mapping_of(sc_ip).map.start());
+    if (!free_mem) {
+      LOG(debug) << "Can't find free memory anywhere after the jump";
+      return nullptr;
+    }
+
+    remote_ptr<uint8_t> addr = (free_mem + page_size()).cast<uint8_t>();
+    int64_t offset = addr - sc_ip;
+    if (offset > patch_offset_max || offset < patch_offset_min) {
+      LOG(debug) << "Can't find space close enough for the jump";
+      return nullptr;
+    }
+
+    {
+      AutoRemoteSyscalls remote(t);
+      int prot = PROT_READ | PROT_EXEC;
+      int flags = MAP_ANONYMOUS | MAP_FIXED | MAP_PRIVATE;
+      auto ret = remote.infallible_mmap_syscall_if_alive(addr, page_size(), prot, flags, -1, 0);
+      if (!ret) {
+        return nullptr;
+      }
+      KernelMapping recorded(addr, addr + page_size(), string(),
+                             KernelMapping::NO_DEVICE, KernelMapping::NO_INODE,
+                             prot, flags);
+      t->vm()->map(t, addr, page_size(), prot, flags, 0, string(),
+                   KernelMapping::NO_DEVICE, KernelMapping::NO_INODE, nullptr,
+                   &recorded);
+      t->vm()->mapping_flags_of(addr) |= AddressSpace::Mapping::IS_PATCH_STUBS;
+      t->trace_writer().write_mapped_region(t, recorded, recorded.fake_stat(),
+                                            recorded.fsname(),
+                                            vector<TraceRemoteFd>(),
+                                            TraceWriter::PATCH_MAPPING);
+    }
+
+    pages.push_back(Monkeypatcher::ExtendedJumpPage(addr));
+    page = &pages.back();
+  }
+
+  remote_ptr<uint8_t> jump_addr = page->addr + page->allocated;
+
+  // Fill in the return branch: b return_addr
+  const uint64_t reverse_jump_addr = jump_addr.as_int() + ret_idx * 4;
+  const int64_t reverse_offset = int64_t(return_addr - reverse_jump_addr);
+  const uint32_t offset_imm26 = (reverse_offset >> 2) & 0x03ffffff;
+  inst_buff[ret_idx] = 0x48000000 | offset_imm26; // b (unconditional)
+
+  page->allocated += total_patch_size;
+
+  return jump_addr;
+}
+
 bool Monkeypatcher::is_jump_stub_instruction(remote_code_ptr ip, bool include_safearea) {
   remote_ptr<uint8_t> pp = ip.to_data_ptr<uint8_t>();
   auto it = syscallbuf_stubs.upper_bound(pp);
@@ -477,7 +667,7 @@ bool Monkeypatcher::is_jump_stub_instruction(remote_code_ptr ip, bool include_sa
 
 remote_code_ptr Monkeypatcher::get_jump_stub_exit_breakpoint(remote_code_ptr ip,
                                                              RecordTask *t) {
-  if (t->arch() != aarch64) {
+  if (t->arch() != aarch64 && t->arch() != ppc64le) {
     return nullptr;
   }
   remote_ptr<uint8_t> pp = ip.to_data_ptr<uint8_t>();
@@ -699,14 +889,58 @@ bool patch_syscall_with_hook_arch<ARM64Arch>(Monkeypatcher& patcher,
 }
 
 template <>
-bool patch_syscall_with_hook_arch<PPC64LEArch>(Monkeypatcher&,
-                                               RecordTask*,
-                                               const syscall_patch_hook&,
-                                               remote_code_ptr,
-                                               size_t,
-                                               uint32_t) {
-  // TODO: Implement PPC64LE syscall patching
-  return false;
+bool patch_syscall_with_hook_arch<PPC64LEArch>(Monkeypatcher& patcher,
+                                                RecordTask *t,
+                                                const syscall_patch_hook &hook,
+                                                remote_code_ptr,
+                                                size_t,
+                                                uint32_t) {
+  Registers r = t->regs();
+  remote_ptr<uint8_t> sc_ip = r.ip().to_data_ptr<uint8_t>();
+  std::vector<uint32_t> inst_buff;
+
+  remote_ptr<uint8_t> extended_jump_start =
+    allocate_extended_jump_ppc64le(
+      t, patcher.extended_jump_pages, sc_ip, hook.hook_address, inst_buff);
+  if (extended_jump_start.is_null()) {
+    return false;
+  }
+  LOG(debug) << "Allocated stub size " << inst_buff.size() * sizeof(uint32_t)
+             << " bytes at " << extended_jump_start << " for syscall at "
+             << sc_ip;
+
+  auto total_patch_size = inst_buff.size() * 4;
+  write_and_record_bytes(t, extended_jump_start, total_patch_size, &inst_buff[0]);
+
+  patcher.syscallbuf_stubs[extended_jump_start] = {
+    &hook, total_patch_size,
+    /**
+     * safe_prefix:
+     * The first instruction (mflr r12) hasn't modified any user-visible state
+     * that we can't restore. The second (lis r11, ...) starts modifying
+     * scratch registers. Be conservative: only the first instruction is safe.
+     */
+    1 * 4,
+    /**
+     * safe_suffix:
+     * After the return branch, we have the literal pool (8 bytes = 2 words).
+     * The return branch itself is safe (just jumps back to post-sc).
+     */
+    1 * 4 + 8
+  };
+
+  intptr_t jump_offset = extended_jump_start - sc_ip;
+  ASSERT(t, jump_offset <= ppc64le_b_max_offset && jump_offset >= ppc64le_b_min_offset)
+      << "allocate_extended_jump_ppc64le didn't work";
+
+  const uint32_t offset_imm26 = (jump_offset >> 2) & 0x03ffffff;
+  const uint32_t b_inst = 0x48000000 | offset_imm26;
+  bool ok = true;
+  write_and_record_bytes(t, sc_ip, 4, &b_inst, &ok);
+  if (!ok) {
+    LOG(warn) << "Couldn't write patch; errno=" << errno;
+  }
+  return ok;
 }
 
 
@@ -901,8 +1135,52 @@ void unpatch_syscalls_arch<ARM64Arch>(Monkeypatcher &patcher, Task *t) {
 }
 
 template <>
-void unpatch_syscalls_arch<PPC64LEArch>(Monkeypatcher&, Task*) {
-  // TODO: Implement PPC64LE syscall unpatching
+void unpatch_syscalls_arch<PPC64LEArch>(Monkeypatcher &patcher, Task *t) {
+  for (auto patch : patcher.syscallbuf_stubs) {
+    const syscall_patch_hook &hook = *patch.second.hook;
+    std::vector<uint32_t> hook_prefix;
+    uint32_t prefix_ninst;
+    encode_extended_jump_ppc64le(hook_prefix, hook.hook_address, 0, &prefix_ninst);
+    uint32_t prefix_size = prefix_ninst * 4;
+    // prefix_ninst is the index of the literal pool start (2 words = 8 bytes)
+    ASSERT(t, patch.second.size >= prefix_size + 8);
+    // Max stub size: generous bound
+    uint8_t bytes[64];
+    ASSERT(t, prefix_size + 8 <= sizeof(bytes));
+    t->read_bytes_helper(patch.first, prefix_size + 8, bytes);
+    // The return branch (at ret_idx, just before literal pool) won't match
+    // since it depends on allocation address. Compare everything before it.
+    // ret_idx is prefix_ninst - 3 from end of hook_prefix before literal pool.
+    // Actually, encode_extended_jump_ppc64le returns ret_idx which is the
+    // instruction count before the literal pool. The instructions before
+    // ret_idx should match.
+    // Let's find ret_idx: it's the index returned by encode_extended_jump_ppc64le,
+    // which is hook_prefix.size() - 3 (return branch placeholder + 2 literal pool words).
+    uint32_t ret_idx = hook_prefix.size() - 3;
+    if (ret_idx > 0 && memcmp(&hook_prefix[0], bytes, ret_idx * 4) != 0) {
+      ASSERT(t, false) << "Failed to match extended jump patch at " << patch.first;
+      return;
+    }
+
+    uint64_t return_addr;
+    memcpy(&return_addr, &bytes[prefix_size], 8);
+
+    // Write sc instruction
+    uint32_t sc_inst = 0x44000002;
+    memcpy(bytes, &sc_inst, 4);
+
+    // Write branch back to return address
+    uint64_t reverse_jump_addr = patch.first.as_int() + 4;
+    int64_t reverse_offset = int64_t(return_addr - reverse_jump_addr);
+    ASSERT(t, reverse_offset <= ppc64le_b_max_offset &&
+           reverse_offset >= ppc64le_b_min_offset)
+      << "Cannot encode b instruction to jump back";
+    uint32_t offset_imm26 = (reverse_offset >> 2) & 0x03ffffff;
+    uint32_t binst = 0x48000000 | offset_imm26;
+    memcpy(&bytes[4], &binst, 4);
+
+    t->write_bytes_helper(patch.first, 4 * 2, bytes);
+  }
 }
 
 void Monkeypatcher::unpatch_syscalls_in(Task *t) {
@@ -988,6 +1266,7 @@ static uint64_t jump_patch_size(SupportedArch arch)
     case x86: return X86SysenterVsyscallSyscallHook::size;
     case x86_64: return X64JumpMonkeypatch::size;
     case aarch64: return 2*rr::syscall_instruction_length(arch);
+    case ppc64le: return 2*rr::syscall_instruction_length(arch);
     default:
       FATAL() << "Unimplemented for this architecture";
       return 0;
@@ -1264,6 +1543,68 @@ bool Monkeypatcher::try_patch_syscall_aarch64(RecordTask* t, remote_code_ptr ip,
   return true;
 }
 
+bool Monkeypatcher::try_patch_syscall_ppc64le(RecordTask* t, remote_code_ptr ip, bool entering_syscall) {
+  // PPC64LE: ip points to the instruction after `sc` (ip = sc_addr + 4).
+  // Read the `sc` instruction and the one before it.
+  uint32_t inst[2] = {0, 0};
+  size_t bytes_count = t->read_bytes_fallible(ip.to_data_ptr<uint8_t>() - 8, 8, &inst);
+  if (bytes_count < sizeof(inst) || inst[1] != 0x44000002) {
+    LOG(debug) << "Declining to patch syscall at "
+               << ip - 4 << " for unexpected instruction";
+    tried_to_patch_syscall_addresses.insert(ip);
+    return false;
+  }
+  // Check if the preceding instruction is loading clone syscall number (220)
+  // into r0. PPC64LE: li r0, 220 = addi r0, 0, 220 = 0x380000dc
+  if (inst[0] == 0x380000dc) {
+    // Clone may either cause the new and the old process to share stack (vfork)
+    // or replacing the stack (pthread_create)
+    // and requires special handling on the caller.
+    // Our syscall hook cannot do that so this would have to be a raw syscall.
+    // We can handle this at runtime but if we know the call is definitely
+    // a clone we can avoid patching it here.
+    LOG(debug) << "Declining to patch clone syscall at " << ip - 4;
+    tried_to_patch_syscall_addresses.insert(ip);
+    return false;
+  }
+
+  ASSERT(t, (syscall_hooks.size() == 1 && syscall_hooks[0].patch_region_length == 4 &&
+             memcmp(syscall_hooks[0].patch_region_bytes, &inst[1], 4) == 0))
+    << "Unknown syscall hook";
+
+  if (!safe_for_syscall_patching(ip - 4, ip, t)) {
+    LOG(debug)
+      << "Temporarily declining to patch syscall at " << ip - 4
+      << " because a different task has its ip in the patched range";
+    return false;
+  }
+
+  // Get out of executing the current syscall before we patch it.
+  if (entering_syscall && !t->exit_syscall_and_prepare_restart(ppc64le)) {
+    return false;
+  }
+
+  LOG(debug) << "Patching syscall at " << ip - 4 << " syscall "
+             << syscall_name(t->regs().original_syscallno(), ppc64le) << " tid " << t->tid;
+
+  auto success = patch_syscall_with_hook(*this, t, syscall_hooks[0], ip - 4, 4, 0);
+  if (!success && entering_syscall) {
+    // Need to reenter the syscall to undo exit_syscall_and_prepare_restart
+    if (!t->enter_syscall(ppc64le)) {
+      return false;
+    }
+  }
+
+  if (!success) {
+    LOG(debug) << "Failed to patch syscall at " << ip - 4 << " syscall "
+               << syscall_name(t->regs().original_syscallno(), ppc64le) << " tid " << t->tid;
+    tried_to_patch_syscall_addresses.insert(ip);
+    return false;
+  }
+
+  return true;
+}
+
 
 bool Monkeypatcher::try_patch_syscall(RecordTask* t, bool entering_syscall, bool &should_retry) {
   Registers r = t->regs();
@@ -1340,6 +1681,9 @@ bool Monkeypatcher::try_patch_syscall(RecordTask* t, bool entering_syscall, bool
 
   if (arch == aarch64) {
     return try_patch_syscall_aarch64(t, ip, entering_syscall);
+  }
+  if (arch == ppc64le) {
+    return try_patch_syscall_ppc64le(t, ip, entering_syscall);
   }
   return try_patch_syscall_x86ish(t, ip, entering_syscall, arch, should_retry);
 }
