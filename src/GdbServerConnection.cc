@@ -107,6 +107,9 @@ static uint32_t get_cpu_features(SupportedArch arch) {
     case aarch64:
       cpu_features = GdbServerConnection::CPU_AARCH64;
       break;
+    case ppc64le:
+      cpu_features = GdbServerConnection::CPU_PPC64LE;
+      break;
     default:
       FATAL() << "Unknown architecture";
       return 0;
