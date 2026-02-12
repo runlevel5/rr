@@ -260,30 +260,47 @@ static uint64_t* xsave_features(vector<uint8_t>& data) {
 size_t ExtraRegisters::read_register(uint8_t* buf, GdbServerRegister regno,
                                      bool* defined) const {
   if (format_ == NT_FPR) {
-    if (arch() != aarch64) {
-      *defined = false;
-      return 0;
-    }
+    if (arch() == aarch64) {
+      RegData reg_data;
+      if (DREG_V0 <= regno && regno <= DREG_V31) {
+        reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, vregs[0]) +
+          ((regno - DREG_V0) * 16), 16);
+      } else if (regno == DREG_FPSR) {
+        reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpsr),
+                           sizeof(uint32_t));
+      } else if (regno == DREG_FPCR) {
+        reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpcr),
+                           sizeof(uint32_t));
+      } else {
+        *defined = false;
+        return 0;
+      }
 
-    RegData reg_data;
-    if (DREG_V0 <= regno && regno <= DREG_V31) {
-      reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, vregs[0]) +
-        ((regno - DREG_V0) * 16), 16);
-    } else if (regno == DREG_FPSR) {
-      reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpsr),
-                         sizeof(uint32_t));
-    } else if (regno == DREG_FPCR) {
-      reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpcr),
-                         sizeof(uint32_t));
+      DEBUG_ASSERT(size_t(reg_data.offset + reg_data.size) <= data_.size());
+      *defined = true;
+      memcpy(buf, data_.data() + reg_data.offset, reg_data.size);
+      return reg_data.size;
+    } else if (arch() == ppc64le) {
+      RegData reg_data;
+      if (DREG_PPC64_F0 <= regno && regno <= DREG_PPC64_F31) {
+        reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpr[0]) +
+          ((regno - DREG_PPC64_F0) * sizeof(uint64_t)), sizeof(uint64_t));
+      } else if (regno == DREG_PPC64_FPSCR) {
+        reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpscr),
+                           sizeof(uint64_t));
+      } else {
+        *defined = false;
+        return 0;
+      }
+
+      DEBUG_ASSERT(size_t(reg_data.offset + reg_data.size) <= data_.size());
+      *defined = true;
+      memcpy(buf, data_.data() + reg_data.offset, reg_data.size);
+      return reg_data.size;
     } else {
       *defined = false;
       return 0;
     }
-
-    DEBUG_ASSERT(size_t(reg_data.offset + reg_data.size) <= data_.size());
-    *defined = true;
-    memcpy(buf, data_.data() + reg_data.offset, reg_data.size);
-    return reg_data.size;
   }
 
   if (format_ != XSAVE) {
@@ -318,34 +335,56 @@ size_t ExtraRegisters::read_register(uint8_t* buf, GdbServerRegister regno,
 bool ExtraRegisters::write_register(GdbServerRegister regno, const void* value,
                                     size_t value_size) {
   if (format_ == NT_FPR) {
-    if (arch() != aarch64) {
-      return false;
-    }
+    if (arch() == aarch64) {
+      RegData reg_data;
+      if (DREG_V0 <= regno && regno <= DREG_V31) {
+        reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, vregs[0]) +
+          ((regno - DREG_V0) * 16), 16);
+      } else if (regno == DREG_FPSR) {
+        reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpsr),
+                           sizeof(uint32_t));
+      } else if (regno == DREG_FPCR) {
+        reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpcr),
+                           sizeof(uint32_t));
+      } else {
+        return false;
+      }
 
-    RegData reg_data;
-    if (DREG_V0 <= regno && regno <= DREG_V31) {
-      reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, vregs[0]) +
-        ((regno - DREG_V0) * 16), 16);
-    } else if (regno == DREG_FPSR) {
-      reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpsr),
-                         sizeof(uint32_t));
-    } else if (regno == DREG_FPCR) {
-      reg_data = RegData(offsetof(ARM64Arch::user_fpsimd_state, fpcr),
-                         sizeof(uint32_t));
+      DEBUG_ASSERT(reg_data.size > 0);
+      if ((size_t)reg_data.size != value_size) {
+        LOG(warn) << "Register " << regno << "has mismatched sizes ("
+                  << reg_data.size << " vs " << value_size << ")";
+        return false;
+      }
+
+      DEBUG_ASSERT(size_t(reg_data.offset + reg_data.size) <= data_.size());
+      memcpy(data_.data() + reg_data.offset, value, value_size);
+      return true;
+    } else if (arch() == ppc64le) {
+      RegData reg_data;
+      if (DREG_PPC64_F0 <= regno && regno <= DREG_PPC64_F31) {
+        reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpr[0]) +
+          ((regno - DREG_PPC64_F0) * sizeof(uint64_t)), sizeof(uint64_t));
+      } else if (regno == DREG_PPC64_FPSCR) {
+        reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpscr),
+                           sizeof(uint64_t));
+      } else {
+        return false;
+      }
+
+      DEBUG_ASSERT(reg_data.size > 0);
+      if ((size_t)reg_data.size != value_size) {
+        LOG(warn) << "Register " << regno << "has mismatched sizes ("
+                  << reg_data.size << " vs " << value_size << ")";
+        return false;
+      }
+
+      DEBUG_ASSERT(size_t(reg_data.offset + reg_data.size) <= data_.size());
+      memcpy(data_.data() + reg_data.offset, value, value_size);
+      return true;
     } else {
       return false;
     }
-
-    DEBUG_ASSERT(reg_data.size > 0);
-    if ((size_t)reg_data.size != value_size) {
-      LOG(warn) << "Register " << regno << "has mismatched sizes ("
-                << reg_data.size << " vs " << value_size << ")";
-      return false;
-    }
-
-    DEBUG_ASSERT(size_t(reg_data.offset + reg_data.size) <= data_.size());
-    memcpy(data_.data() + reg_data.offset, value, value_size);
-    return true;
   }
 
   if (format_ != XSAVE) {
@@ -529,6 +568,12 @@ void ExtraRegisters::print_register_file_compact(FILE* f) const {
       print_reg(*this, DREG_FPSR, GdbServerRegister(0), "fpsr", f);
       fputc(' ', f);
       print_reg(*this, DREG_FPCR, GdbServerRegister(0), "fpcr", f);
+      break;
+    case ppc64le:
+      DEBUG_ASSERT(format_ == NT_FPR);
+      print_regs(*this, DREG_PPC64_F0, GdbServerRegister(0), 32, "f", f);
+      fputc(' ', f);
+      print_reg(*this, DREG_PPC64_FPSCR, GdbServerRegister(0), "fpscr", f);
       break;
     default:
       DEBUG_ASSERT(0 && "Unknown arch");
@@ -777,6 +822,11 @@ vector<uint8_t> ExtraRegisters::get_user_fpregs_struct(
       DEBUG_ASSERT(data_.size() == sizeof(ARM64Arch::user_fpregs_struct));
       return to_vector(
           *reinterpret_cast<const ARM64Arch::user_fpregs_struct*>(data_.data()));
+    case ppc64le:
+      DEBUG_ASSERT(format_ == NT_FPR);
+      DEBUG_ASSERT(data_.size() == sizeof(PPC64LEArch::user_fpregs_struct));
+      return to_vector(
+          *reinterpret_cast<const PPC64LEArch::user_fpregs_struct*>(data_.data()));
     default:
       DEBUG_ASSERT(0 && "Unknown arch");
       return vector<uint8_t>();
@@ -805,6 +855,12 @@ void ExtraRegisters::set_user_fpregs_struct(Task* t, SupportedArch arch,
       ASSERT(t, size >= sizeof(ARM64Arch::user_fpregs_struct));
       ASSERT(t, data_.size() >= sizeof(ARM64Arch::user_fpregs_struct));
       memcpy(data_.data(), data, sizeof(ARM64Arch::user_fpregs_struct));
+      return;
+    case ppc64le:
+      DEBUG_ASSERT(format_ == NT_FPR);
+      ASSERT(t, size >= sizeof(PPC64LEArch::user_fpregs_struct));
+      ASSERT(t, data_.size() >= sizeof(PPC64LEArch::user_fpregs_struct));
+      memcpy(data_.data(), data, sizeof(PPC64LEArch::user_fpregs_struct));
       return;
     default:
       DEBUG_ASSERT(0 && "Unknown arch");
@@ -876,7 +932,7 @@ void ExtraRegisters::reset() {
     }
   } else {
     DEBUG_ASSERT(format_ == NT_FPR);
-    DEBUG_ASSERT(arch() == aarch64 &&
+    DEBUG_ASSERT((arch() == aarch64 || arch() == ppc64le) &&
       "Ensure that nothing is required here for your architecture.");
   }
 }
@@ -940,6 +996,10 @@ void ExtraRegisters::compare_internal(const ExtraRegisters& reg2,
     case aarch64:
       DEBUG_ASSERT(format_ == NT_FPR);
       compare_regs(*this, reg2, DREG_V0, NOT_PRESENT, 32, "v", result);
+      break;
+    case ppc64le:
+      DEBUG_ASSERT(format_ == NT_FPR);
+      compare_regs(*this, reg2, DREG_PPC64_F0, NOT_PRESENT, 32, "f", result);
       break;
     default:
       DEBUG_ASSERT(0 && "Unknown arch");

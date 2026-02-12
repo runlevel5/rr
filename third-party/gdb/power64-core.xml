@@ -6,8 +6,9 @@
      notice and this notice are preserved.  -->
 
 <!-- PPC64LE core registers for rr.
-     This is a stub for Phase 1 (build infrastructure).
-     Full register descriptions will be completed in Phase 3. -->
+     GDB register numbering: r0-r31 = 0-31, pc = 64, msr = 65,
+     cr = 66, lr = 67, ctr = 68, xer = 69.
+     FPRs (in power64-fpu.xml) occupy 32-63, fpscr = 70. -->
 
 <!DOCTYPE feature SYSTEM "gdb-target.dtd">
 <feature name="org.gnu.gdb.power.core">
@@ -44,7 +45,8 @@
   <reg name="r30" bitsize="64" type="uint64"/>
   <reg name="r31" bitsize="64" type="uint64"/>
 
-  <reg name="pc" bitsize="64" type="code_ptr"/>
+  <!-- These registers follow the FPR block (32-63) and fpscr (70) -->
+  <reg name="pc" bitsize="64" type="code_ptr" regnum="64"/>
   <reg name="msr" bitsize="64" type="uint64"/>
   <reg name="cr" bitsize="32" type="uint32"/>
   <reg name="lr" bitsize="64" type="code_ptr"/>

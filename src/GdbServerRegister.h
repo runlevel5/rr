@@ -321,6 +321,91 @@ enum GdbServerRegister {
   DREG_FPCR,
 
   DREG_NUM_LINUX_AARCH64 = DREG_FPCR + 1,
+
+  // ppc64le register numbers
+  // power64-core.xml: r0-r31 (GPRs)
+  DREG_PPC64_GPR0 = 0,
+  DREG_PPC64_GPR1,
+  DREG_PPC64_GPR2,
+  DREG_PPC64_GPR3,
+  DREG_PPC64_GPR4,
+  DREG_PPC64_GPR5,
+  DREG_PPC64_GPR6,
+  DREG_PPC64_GPR7,
+  DREG_PPC64_GPR8,
+  DREG_PPC64_GPR9,
+  DREG_PPC64_GPR10,
+  DREG_PPC64_GPR11,
+  DREG_PPC64_GPR12,
+  DREG_PPC64_GPR13,
+  DREG_PPC64_GPR14,
+  DREG_PPC64_GPR15,
+  DREG_PPC64_GPR16,
+  DREG_PPC64_GPR17,
+  DREG_PPC64_GPR18,
+  DREG_PPC64_GPR19,
+  DREG_PPC64_GPR20,
+  DREG_PPC64_GPR21,
+  DREG_PPC64_GPR22,
+  DREG_PPC64_GPR23,
+  DREG_PPC64_GPR24,
+  DREG_PPC64_GPR25,
+  DREG_PPC64_GPR26,
+  DREG_PPC64_GPR27,
+  DREG_PPC64_GPR28,
+  DREG_PPC64_GPR29,
+  DREG_PPC64_GPR30,
+  DREG_PPC64_GPR31,
+
+  // power64-fpu.xml: f0-f31 (FPRs, in ExtraRegisters)
+  DREG_PPC64_F0 = 32,
+  DREG_PPC64_F1,
+  DREG_PPC64_F2,
+  DREG_PPC64_F3,
+  DREG_PPC64_F4,
+  DREG_PPC64_F5,
+  DREG_PPC64_F6,
+  DREG_PPC64_F7,
+  DREG_PPC64_F8,
+  DREG_PPC64_F9,
+  DREG_PPC64_F10,
+  DREG_PPC64_F11,
+  DREG_PPC64_F12,
+  DREG_PPC64_F13,
+  DREG_PPC64_F14,
+  DREG_PPC64_F15,
+  DREG_PPC64_F16,
+  DREG_PPC64_F17,
+  DREG_PPC64_F18,
+  DREG_PPC64_F19,
+  DREG_PPC64_F20,
+  DREG_PPC64_F21,
+  DREG_PPC64_F22,
+  DREG_PPC64_F23,
+  DREG_PPC64_F24,
+  DREG_PPC64_F25,
+  DREG_PPC64_F26,
+  DREG_PPC64_F27,
+  DREG_PPC64_F28,
+  DREG_PPC64_F29,
+  DREG_PPC64_F30,
+  DREG_PPC64_F31,
+
+  // power64-core.xml continued: special registers
+  DREG_PPC64_NIP = 64,   // PC / next instruction pointer
+  DREG_PPC64_MSR,        // 65: machine state register
+  DREG_PPC64_CR,         // 66: condition register (32-bit)
+  DREG_PPC64_LR,         // 67: link register
+  DREG_PPC64_CTR,        // 68: count register
+  DREG_PPC64_XER,        // 69: fixed-point exception register (32-bit)
+
+  // power64-fpu.xml continued
+  DREG_PPC64_FPSCR = 70, // FP status and control register (32-bit, in ExtraRegisters)
+
+  // rr-specific: original r3 for syscall restart
+  DREG_PPC64_ORIG_GPR3,  // 71
+
+  DREG_NUM_LINUX_PPC64LE, // 72
 };
 
 } // namespace rr

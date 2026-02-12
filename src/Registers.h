@@ -124,7 +124,7 @@ public:
   void set_from_trace(SupportedArch arch, const void* data,
                       size_t size);
 
-#define ARCH_SWITCH_CASE(rettype, x86case, x64case, arm64case)                 \
+#define ARCH_SWITCH_CASE(rettype, x86case, x64case, arm64case, ppc64lecase)    \
 (([&](void) -> rettype {                                                       \
   switch (arch()) {                                                            \
     default:                                                                   \
@@ -142,54 +142,63 @@ public:
       arm64case;                                                               \
       break;                                                                   \
     }                                                                          \
+    case ppc64le: {                                                            \
+      ppc64lecase;                                                             \
+      break;                                                                   \
+    }                                                                          \
   }                                                                            \
 })())
 
-#define RR_GET_REG(x86case, x64case, arm64case)                                \
+#define RR_GET_REG(x86case, x64case, arm64case, ppc64lecase)                   \
   ARCH_SWITCH_CASE(uint64_t,                                                   \
     return (uint32_t)u.x86regs.x86case,                                        \
     return u.x64regs.x64case,                                                  \
-    return u.arm64regs.arm64case)
+    return u.arm64regs.arm64case,                                              \
+    return u.ppc64leregs.ppc64lecase)
 
-#define RR_GET_REG_SIGNED(x86case, x64case, arm64case)                         \
+#define RR_GET_REG_SIGNED(x86case, x64case, arm64case, ppc64lecase)            \
   ARCH_SWITCH_CASE(int64_t,                                                    \
     return (int32_t)u.x86regs.x86case,                                         \
     return u.x64regs.x64case,                                                  \
-    return u.arm64regs.arm64case)
+    return u.arm64regs.arm64case,                                              \
+    return u.ppc64leregs.ppc64lecase)
 
 #define RR_GET_REG_X86(x86case, x64case)                                       \
   ARCH_SWITCH_CASE(uint64_t,                                                   \
     return (uint32_t)u.x86regs.x86case,                                        \
     return u.x64regs.x64case,                                                  \
+    DEBUG_ASSERT(0 && "Hit an x86-only case, but this is not x86"); return 0,  \
     DEBUG_ASSERT(0 && "Hit an x86-only case, but this is not x86"); return 0)
 
 #define RR_UPDATE_CHECK(loc, value) bool changed = (uintptr_t)loc != (uintptr_t)(value); \
   loc = (value); \
   return changed;
-#define RR_SET_REG(x86case, x64case, arm64case, value)                         \
+#define RR_SET_REG(x86case, x64case, arm64case, ppc64lecase, value)            \
   ARCH_SWITCH_CASE(bool,                                                       \
     RR_UPDATE_CHECK(u.x86regs.x86case, value),                                 \
-    RR_UPDATE_CHECK(u.x64regs.x64case, value),                                 \
-    RR_UPDATE_CHECK(u.arm64regs.arm64case, value))
+    RR_UPDATE_CHECK(u.x64regs.x64case, value),                                \
+    RR_UPDATE_CHECK(u.arm64regs.arm64case, value),                             \
+    RR_UPDATE_CHECK(u.ppc64leregs.ppc64lecase, value))
 
 #define RR_SET_REG_X86(x86case, x64case, value)                                \
   ARCH_SWITCH_CASE(bool,                                                       \
     RR_UPDATE_CHECK(u.x86regs.x86case, value),                                 \
     RR_UPDATE_CHECK(u.x64regs.x64case, value),                                 \
+    DEBUG_ASSERT(0 && "Hit an x86-only case, but this is not x86"); return false, \
     DEBUG_ASSERT(0 && "Hit an x86-only case, but this is not x86"); return false)
 
-  remote_code_ptr ip() const { return RR_GET_REG(eip, rip, pc); }
+  remote_code_ptr ip() const { return RR_GET_REG(eip, rip, pc, nip); }
   bool set_ip(remote_code_ptr addr) {
-    return RR_SET_REG(eip, rip, pc, addr.register_value());
+    return RR_SET_REG(eip, rip, pc, nip, addr.register_value());
   }
-  remote_ptr<void> sp() const { return RR_GET_REG(esp, rsp, sp); }
-  bool set_sp(remote_ptr<void> addr) { return RR_SET_REG(esp, rsp, sp, addr.as_int()); }
+  remote_ptr<void> sp() const { return RR_GET_REG(esp, rsp, sp, gpr[1]); }
+  bool set_sp(remote_ptr<void> addr) { return RR_SET_REG(esp, rsp, sp, gpr[1], addr.as_int()); }
 
   // Access the registers holding system-call numbers, results, and
   // parameters.
 
-  intptr_t syscallno() const { return (int)RR_GET_REG(eax, rax, x[8]); }
-  bool set_syscallno(intptr_t syscallno) { return RR_SET_REG(eax, rax, x[8], syscallno); }
+  intptr_t syscallno() const { return (int)RR_GET_REG(eax, rax, x[8], gpr[0]); }
+  bool set_syscallno(intptr_t syscallno) { return RR_SET_REG(eax, rax, x[8], gpr[0], syscallno); }
 
   /**
    * This pseudo-register holds the system-call number when we get ptrace
@@ -198,32 +207,32 @@ public:
    * event.
    */
   intptr_t original_syscallno() const {
-    return RR_GET_REG_SIGNED(orig_eax, orig_rax, orig_syscall);
+    return RR_GET_REG_SIGNED(orig_eax, orig_rax, orig_syscall, orig_syscallno);
   }
   bool set_original_syscallno(intptr_t syscallno) {
-    return RR_SET_REG(orig_eax, orig_rax, orig_syscall, syscallno);
+    return RR_SET_REG(orig_eax, orig_rax, orig_syscall, orig_syscallno, syscallno);
   }
 
-  #define SYSCALL_REGISTER(name, x86case, x64case, arm64case)                  \
-  uintptr_t name() const { return RR_GET_REG(x86case, x64case, arm64case); }   \
+  #define SYSCALL_REGISTER(name, x86case, x64case, arm64case, ppc64lecase)     \
+  uintptr_t name() const { return RR_GET_REG(x86case, x64case, arm64case, ppc64lecase); } \
   intptr_t name ## _signed() const {                                           \
-    return RR_GET_REG_SIGNED(x86case, x64case, arm64case);                     \
+    return RR_GET_REG_SIGNED(x86case, x64case, arm64case, ppc64lecase);        \
   }                                                                            \
   bool set_ ## name(uintptr_t value) {                                         \
-    return RR_SET_REG(x86case, x64case, arm64case, value);                     \
+    return RR_SET_REG(x86case, x64case, arm64case, ppc64lecase, value);        \
   }                                                                            \
   template <typename T> bool set_ ## name(remote_ptr<T> value) {               \
-    return RR_SET_REG(x86case, x64case, arm64case, value.as_int());            \
+    return RR_SET_REG(x86case, x64case, arm64case, ppc64lecase, value.as_int()); \
   }
 
-  SYSCALL_REGISTER(syscall_result, eax, rax, x[0]);
-  SYSCALL_REGISTER(orig_arg1, ebx, rdi, orig_x0)
-  SYSCALL_REGISTER(arg1, ebx, rdi, x[0])
-  SYSCALL_REGISTER(arg2, ecx, rsi, x[1])
-  SYSCALL_REGISTER(arg3, edx, rdx, x[2])
-  SYSCALL_REGISTER(arg4, esi, r10, x[3])
-  SYSCALL_REGISTER(arg5, edi, r8, x[4])
-  SYSCALL_REGISTER(arg6, ebp, r9, x[5])
+  SYSCALL_REGISTER(syscall_result, eax, rax, x[0], gpr[3]);
+  SYSCALL_REGISTER(orig_arg1, ebx, rdi, orig_x0, orig_gpr3)
+  SYSCALL_REGISTER(arg1, ebx, rdi, x[0], gpr[3])
+  SYSCALL_REGISTER(arg2, ecx, rsi, x[1], gpr[4])
+  SYSCALL_REGISTER(arg3, edx, rdx, x[2], gpr[5])
+  SYSCALL_REGISTER(arg4, esi, r10, x[3], gpr[6])
+  SYSCALL_REGISTER(arg5, edi, r8, x[4], gpr[7])
+  SYSCALL_REGISTER(arg6, ebp, r9, x[5], gpr[8])
 
   uintptr_t arg(int index) const {
     switch (index) {
@@ -415,6 +424,28 @@ public:
   }
   // End of aarch64 specific accessors
 
+  // Begin ppc64le specific accessors
+  uintptr_t ppc64le_gpr(unsigned regno) const {
+    DEBUG_ASSERT(arch() == ppc64le && regno < 32);
+    return u.ppc64leregs.gpr[regno];
+  }
+
+  void set_ppc64le_gpr(unsigned regno, uintptr_t val) {
+    DEBUG_ASSERT(arch() == ppc64le && regno < 32);
+    u.ppc64leregs.gpr[regno] = val;
+  }
+
+  uintptr_t ppc64le_ccr() const {
+    DEBUG_ASSERT(arch() == ppc64le);
+    return u.ppc64leregs.ccr;
+  }
+
+  uintptr_t ppc64le_msr() const {
+    DEBUG_ASSERT(arch() == ppc64le);
+    return u.ppc64leregs.msr;
+  }
+  // End of ppc64le specific accessors
+
   /**
    * Modify the processor's single step flag. On x86 this is the TF flag in the
    * eflags register.
@@ -518,6 +549,8 @@ public:
         return memcmp(&u.x64regs, &other.u.x64regs, sizeof(u.x64regs)) == 0;
       case aarch64:
         return memcmp(&u.arm64regs, &other.u.arm64regs, sizeof(u.arm64regs)) == 0;
+      case ppc64le:
+        return memcmp(&u.ppc64leregs, &other.u.ppc64leregs, sizeof(u.ppc64leregs)) == 0;
       default:
         DEBUG_ASSERT(0 && "Unknown architecture");
         return false;
@@ -594,6 +627,32 @@ private:
       // This is the NT_ARM_SYSTEM_CALL regset
       int orig_syscall;
     } arm64regs;
+    struct {
+      // This is the NT_PRSTATUS regset for ppc64le
+      union {
+        rr::PPC64LEArch::user_regs_struct _ptrace;
+        // This duplicates the field names of the user_regs_struct and makes
+        // them available as fields of ppc64leregs for easy access.
+        struct {
+          uint64_t gpr[32];
+          uint64_t nip;
+          uint64_t msr;
+          uint64_t orig_gpr3;
+          uint64_t ctr;
+          uint64_t link;
+          uint64_t xer;
+          uint64_t ccr;
+          uint64_t softe;
+          uint64_t trap;
+          uint64_t dar;
+          uint64_t dsisr;
+          uint64_t result;
+        };
+      };
+      // Not exposed through GETREGSET. We track it manually, similar to
+      // aarch64's orig_syscall (NT_ARM_SYSTEM_CALL equivalent).
+      int orig_syscallno;
+    } ppc64leregs;
   } u;
 };
 

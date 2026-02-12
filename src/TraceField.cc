@@ -76,6 +76,27 @@ uint16_t user_regs_fields[34] = {
   offsetof(user_regs_struct, pstate)
 };
 #undef user_regs_struct
+#elif defined(__powerpc64__)
+#define user_regs_struct NativeArch::user_regs_struct
+uint16_t user_regs_fields[32] = {
+  offsetof(user_regs_struct, gpr[0]),  offsetof(user_regs_struct, gpr[1]),
+  offsetof(user_regs_struct, gpr[2]),  offsetof(user_regs_struct, gpr[3]),
+  offsetof(user_regs_struct, gpr[4]),  offsetof(user_regs_struct, gpr[5]),
+  offsetof(user_regs_struct, gpr[6]),  offsetof(user_regs_struct, gpr[7]),
+  offsetof(user_regs_struct, gpr[8]),  offsetof(user_regs_struct, gpr[9]),
+  offsetof(user_regs_struct, gpr[10]), offsetof(user_regs_struct, gpr[11]),
+  offsetof(user_regs_struct, gpr[12]), offsetof(user_regs_struct, gpr[13]),
+  offsetof(user_regs_struct, gpr[14]), offsetof(user_regs_struct, gpr[15]),
+  offsetof(user_regs_struct, gpr[16]), offsetof(user_regs_struct, gpr[17]),
+  offsetof(user_regs_struct, gpr[18]), offsetof(user_regs_struct, gpr[19]),
+  offsetof(user_regs_struct, gpr[20]), offsetof(user_regs_struct, gpr[21]),
+  offsetof(user_regs_struct, gpr[22]), offsetof(user_regs_struct, gpr[23]),
+  offsetof(user_regs_struct, gpr[24]), offsetof(user_regs_struct, gpr[25]),
+  offsetof(user_regs_struct, gpr[26]), offsetof(user_regs_struct, gpr[27]),
+  offsetof(user_regs_struct, gpr[28]), offsetof(user_regs_struct, gpr[29]),
+  offsetof(user_regs_struct, gpr[30]), offsetof(user_regs_struct, gpr[31]),
+};
+#undef user_regs_struct
 #else
 #error Unsupported architecture
 #endif

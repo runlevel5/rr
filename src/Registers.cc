@@ -104,6 +104,15 @@ template <> struct RegisterInfo<rr::ARM64Arch> {
   static Table registers;
 };
 
+template <> struct RegisterInfo<rr::PPC64LEArch> {
+  static bool ignore_undefined_register(GdbServerRegister) {
+    return false;
+  }
+  static const size_t num_registers = DREG_NUM_LINUX_PPC64LE;
+  typedef RegisterTable<num_registers> Table;
+  static Table registers;
+};
+
 #define RV_ARCH(gdb_suffix, name, arch, extra_ctor_args)                       \
   RegisterInit(DREG_##gdb_suffix,                                              \
                RegisterValue(#name, offsetof(arch::user_regs_struct, name),    \
@@ -155,6 +164,10 @@ RegisterInfo<rr::X64Arch>::Table RegisterInfo<rr::X64Arch>::registers = {
   RV_X64(GS_BASE, gs_base),
 };
 
+#define RV_PPC64LE(gdb_suffix, name) RV_ARCH(gdb_suffix, name, rr::PPC64LEArch, /* empty */)
+#define RV_PPC64LE_WITH_MASK(gdb_suffix, name, comparison_mask, size)          \
+  RV_ARCH(gdb_suffix, name, rr::PPC64LEArch, COMMA comparison_mask COMMA size)
+
 RegisterInfo<rr::ARM64Arch>::Table RegisterInfo<rr::ARM64Arch>::registers = {
   RV_AARCH64(X0, x[0]), RV_AARCH64(X1, x[1]), RV_AARCH64(X2, x[2]),
   RV_AARCH64(X3, x[3]), RV_AARCH64(X4, x[4]), RV_AARCH64(X5, x[5]),
@@ -182,12 +195,49 @@ RegisterInfo<rr::ARM64Arch>::Table RegisterInfo<rr::ARM64Arch>::registers = {
   RV_AARCH64_WITH_MASK(CPSR, pstate, 0xffffffffLL & ~AARCH64_DBG_SPSR_SS & ~AARCH64_DBG_SPSR_11, 4),
 };
 
+// PPC64LE register table
+// The FPR registers (DREG_PPC64_F0..F31) and FPSCR are in ExtraRegisters,
+// so they have no entry here (nbytes=0 by default in RegisterValue).
+RegisterInfo<rr::PPC64LEArch>::Table RegisterInfo<rr::PPC64LEArch>::registers = {
+  RV_PPC64LE(PPC64_GPR0, gpr[0]), RV_PPC64LE(PPC64_GPR1, gpr[1]),
+  RV_PPC64LE(PPC64_GPR2, gpr[2]), RV_PPC64LE(PPC64_GPR3, gpr[3]),
+  RV_PPC64LE(PPC64_GPR4, gpr[4]), RV_PPC64LE(PPC64_GPR5, gpr[5]),
+  RV_PPC64LE(PPC64_GPR6, gpr[6]), RV_PPC64LE(PPC64_GPR7, gpr[7]),
+  RV_PPC64LE(PPC64_GPR8, gpr[8]), RV_PPC64LE(PPC64_GPR9, gpr[9]),
+  RV_PPC64LE(PPC64_GPR10, gpr[10]), RV_PPC64LE(PPC64_GPR11, gpr[11]),
+  RV_PPC64LE(PPC64_GPR12, gpr[12]), RV_PPC64LE(PPC64_GPR13, gpr[13]),
+  RV_PPC64LE(PPC64_GPR14, gpr[14]), RV_PPC64LE(PPC64_GPR15, gpr[15]),
+  RV_PPC64LE(PPC64_GPR16, gpr[16]), RV_PPC64LE(PPC64_GPR17, gpr[17]),
+  RV_PPC64LE(PPC64_GPR18, gpr[18]), RV_PPC64LE(PPC64_GPR19, gpr[19]),
+  RV_PPC64LE(PPC64_GPR20, gpr[20]), RV_PPC64LE(PPC64_GPR21, gpr[21]),
+  RV_PPC64LE(PPC64_GPR22, gpr[22]), RV_PPC64LE(PPC64_GPR23, gpr[23]),
+  RV_PPC64LE(PPC64_GPR24, gpr[24]), RV_PPC64LE(PPC64_GPR25, gpr[25]),
+  RV_PPC64LE(PPC64_GPR26, gpr[26]), RV_PPC64LE(PPC64_GPR27, gpr[27]),
+  RV_PPC64LE(PPC64_GPR28, gpr[28]), RV_PPC64LE(PPC64_GPR29, gpr[29]),
+  RV_PPC64LE(PPC64_GPR30, gpr[30]), RV_PPC64LE(PPC64_GPR31, gpr[31]),
+  // Entries 32-63 (FPRs) are intentionally left empty; they're in ExtraRegisters
+  RV_PPC64LE(PPC64_NIP, nip),
+  // Don't compare MSR - it can change due to floating point usage, etc.
+  RV_PPC64LE_WITH_MASK(PPC64_MSR, msr, 0, 8),
+  // CR is 32-bit but stored in 64-bit field
+  RV_PPC64LE_WITH_MASK(PPC64_CR, ccr, 0xffffffffLL, 4),
+  RV_PPC64LE(PPC64_LR, link),
+  RV_PPC64LE(PPC64_CTR, ctr),
+  // XER is 32-bit but stored in 64-bit field
+  RV_PPC64LE_WITH_MASK(PPC64_XER, xer, 0xffffffffLL, 4),
+  // FPSCR (70) is in ExtraRegisters - left empty
+  // The comparison for orig_gpr3 is handled specially elsewhere.
+  RV_PPC64LE_WITH_MASK(PPC64_ORIG_GPR3, orig_gpr3, 0, 8),
+};
+
 #undef RV_X64
 #undef RV_X86
 #undef RV_AARCH64
+#undef RV_PPC64LE
 #undef RV_X64_WITH_MASK
 #undef RV_X86_WITH_MASK
 #undef RV_AARCH64_WITH_MASK
+#undef RV_PPC64LE_WITH_MASK
 #undef RV_ARCH
 
 // 32-bit format, 64-bit format for all of these.
@@ -352,6 +402,7 @@ void Registers::compare_registers_core(const Registers& reg1,
   } while (0)
 #define X86_REGCMP(_reg, result) REGCMP(u.x86regs, _reg, result)
 #define X64_REGCMP(_reg, result) REGCMP(u.x64regs, _reg, result)
+#define PPC64LE_REGCMP(_reg, result) REGCMP(u.ppc64leregs, _reg, result)
 
 // A wrapper around compare_registers_core so registers requiring special
 // processing can be handled via template specialization.
@@ -384,6 +435,18 @@ template <>
   if ((intptr_t)reg1.u.x64regs.orig_rax >= 0 &&
       (intptr_t)reg2.u.x64regs.orig_rax >= 0) {
     X64_REGCMP(orig_rax, result);
+  }
+}
+
+template <>
+/* static */ void Registers::compare_registers_arch<rr::PPC64LEArch>(
+    const Registers& reg1, const Registers& reg2, Comparison& result) {
+  compare_registers_core<rr::PPC64LEArch>(reg1, reg2, result);
+  // See comment in the x86 case — orig_gpr3 is meaningful only when
+  // reflecting original syscall arguments (positive values).
+  if ((intptr_t)reg1.u.ppc64leregs.orig_gpr3 >= 0 &&
+      (intptr_t)reg2.u.ppc64leregs.orig_gpr3 >= 0) {
+    PPC64LE_REGCMP(orig_gpr3, result);
   }
 }
 
@@ -576,6 +639,9 @@ Registers::InternalData Registers::get_ptrace_for_self_arch() const {
     case aarch64:
       return { reinterpret_cast<const uint8_t*>(&u.arm64regs._ptrace),
                sizeof(u.arm64regs._ptrace) };
+    case ppc64le:
+      return { reinterpret_cast<const uint8_t*>(&u.ppc64leregs._ptrace),
+               sizeof(u.ppc64leregs._ptrace) };
     default:
       DEBUG_ASSERT(0 && "Unknown arch");
       return { nullptr, 0 };
@@ -593,6 +659,9 @@ Registers::InternalData Registers::get_regs_for_trace() const {
     case aarch64:
       return { reinterpret_cast<const uint8_t*>(&u.arm64regs),
                sizeof(u.arm64regs) };
+    case ppc64le:
+      return { reinterpret_cast<const uint8_t*>(&u.ppc64leregs),
+               sizeof(u.ppc64leregs) };
     default:
       DEBUG_ASSERT(0 && "Unknown arch");
       return { nullptr, 0 };
@@ -631,9 +700,15 @@ void Registers::set_from_trace(SupportedArch a, const void* data,
     return set_from_ptrace_for_arch(a, data, size);
   }
 
-  DEBUG_ASSERT(a == aarch64);
-  DEBUG_ASSERT(size == sizeof(u.arm64regs));
-  memcpy(&u.arm64regs, data, sizeof(u.arm64regs));
+  if (a == aarch64) {
+    DEBUG_ASSERT(size == sizeof(u.arm64regs));
+    memcpy(&u.arm64regs, data, sizeof(u.arm64regs));
+    return;
+  }
+
+  DEBUG_ASSERT(a == ppc64le);
+  DEBUG_ASSERT(size == sizeof(u.ppc64leregs));
+  memcpy(&u.ppc64leregs, data, sizeof(u.ppc64leregs));
 }
 
 bool Registers::aarch64_singlestep_flag() const {
@@ -704,6 +779,9 @@ ostream& operator<<(ostream& stream, const Registers& r) {
   if (r.arch() == aarch64) {
     stream << " orig_arg1: " << HEX(r.orig_arg1());
   }
+  if (r.arch() == ppc64le) {
+    stream << " orig_arg1: " << HEX(r.orig_arg1());
+  }
   stream << " }";
   return stream;
 }
@@ -719,6 +797,11 @@ void Registers::emulate_syscall_entry() {
    * access to original_syscallno.
    */
   if (is_x86ish(arch()) || (arch() == aarch64 && syscallno() == -1)) {
+    set_syscall_result(-ENOSYS);
+  }
+  // PPC64LE: The kernel applies -ENOSYS before ptrace entry stop for
+  // all syscalls (like x86), since r3 is both the first arg and result.
+  if (arch() == ppc64le) {
     set_syscall_result(-ENOSYS);
   }
 }

@@ -6,8 +6,7 @@
      notice and this notice are preserved.  -->
 
 <!-- PPC64LE FPU registers for rr.
-     This is a stub for Phase 1 (build infrastructure).
-     Full register descriptions will be completed in Phase 3. -->
+     GDB register numbering: f0-f31 = 32-63, fpscr = 70. -->
 
 <!DOCTYPE feature SYSTEM "gdb-target.dtd">
 <feature name="org.gnu.gdb.power.fpu">
@@ -43,5 +42,5 @@
   <reg name="f29" bitsize="64" type="ieee_double"/>
   <reg name="f30" bitsize="64" type="ieee_double"/>
   <reg name="f31" bitsize="64" type="ieee_double"/>
-  <reg name="fpscr" bitsize="32"/>
+  <reg name="fpscr" bitsize="32" regnum="70"/>
 </feature>
