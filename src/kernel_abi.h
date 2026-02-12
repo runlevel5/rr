@@ -2787,9 +2787,52 @@ struct PPC64LEArch : public GenericArch<SupportedArch::ppc64le, WordSize64Defs> 
     // On PPC64LE the signal trampoline and additional state follow
   };
 
-  // PPC64LE-specific: no ethtool_rx_flow_spec or ethtool_rxnfc verification
-  // needed here since they're verified by the GenericArch base. We only add
-  // them if the host is ppc64le and we can verify against system headers.
+  // PPC64LE uses PTRACE_PEEKUSR/POKEUSR with an offset into this struct.
+  // On PPC64 the kernel's struct user is defined in
+  // arch/powerpc/include/asm/user.h. We only need a minimal definition
+  // sufficient for sizeof() and offsetof() checks.
+  struct user {
+    user_regs_struct regs;
+    uint64_t u_fpvalid;
+    user_fpregs_struct i387; // FP regs in the user struct
+    uint64_t u_tsize;
+    uint64_t u_dsize;
+    uint64_t u_ssize;
+    uint64_t start_code;
+    uint64_t start_stack;
+    int64_t signal;
+    uint64_t reserved;
+    ptr<user_regs_struct> u_ar0;
+    ptr<user_fpregs_struct> u_fpstate;
+    uint64_t magic;
+    char u_comm[32];
+    uint64_t u_debugreg[8]; // Not actually used on PPC64, but keeps struct layout
+  };
+
+  struct ethtool_rx_flow_spec {
+    uint32_t flow_type;
+    char h_u[52];
+    char h_ext[20];
+    char m_u[52];
+    char m_ext[20];
+    uint64_t ring_cookie;
+    uint32_t location;
+  };
+
+  struct ethtool_rxnfc {
+    uint32_t cmd;
+    uint32_t flow_type;
+    uint64_t data;
+    struct ethtool_rx_flow_spec fs;
+    union {
+      uint32_t rule_cnt;
+      uint32_t rss_context;
+    };
+    uint32_t rule_locs[0];
+  };
+
+  RR_VERIFY_TYPE_ARCH(SupportedArch::ppc64le, struct ::flock, _flock);
+  RR_VERIFY_TYPE_ARCH(SupportedArch::ppc64le, struct ::rlimit, rlimit);
 };
 
 #define RR_ARCH_FUNCTION(f, arch, args...)                                     \

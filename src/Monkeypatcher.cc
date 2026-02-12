@@ -698,6 +698,17 @@ bool patch_syscall_with_hook_arch<ARM64Arch>(Monkeypatcher& patcher,
   return ok;
 }
 
+template <>
+bool patch_syscall_with_hook_arch<PPC64LEArch>(Monkeypatcher&,
+                                               RecordTask*,
+                                               const syscall_patch_hook&,
+                                               remote_code_ptr,
+                                               size_t,
+                                               uint32_t) {
+  // TODO: Implement PPC64LE syscall patching
+  return false;
+}
+
 
 static bool patch_syscall_with_hook(Monkeypatcher& patcher, RecordTask* t,
                                     const syscall_patch_hook& hook,
@@ -887,6 +898,11 @@ void unpatch_syscalls_arch<ARM64Arch>(Monkeypatcher &patcher, Task *t) {
 
     t->write_bytes_helper(patch.first, 4 * 2, bytes);
   }
+}
+
+template <>
+void unpatch_syscalls_arch<PPC64LEArch>(Monkeypatcher&, Task*) {
+  // TODO: Implement PPC64LE syscall unpatching
 }
 
 void Monkeypatcher::unpatch_syscalls_in(Task *t) {
@@ -1456,6 +1472,25 @@ void patch_after_exec_arch<ARM64Arch>(RecordTask* t, Monkeypatcher& patcher) {
 }
 
 template <>
+void patch_after_exec_arch<PPC64LEArch>(RecordTask* t, Monkeypatcher& patcher) {
+  setup_preload_library_path<PPC64LEArch>(t);
+  setup_audit_library_path<PPC64LEArch>(t);
+
+  for (const auto& m : t->vm()->maps()) {
+    auto& km = m.map;
+    patcher.patch_after_mmap(t, km.start(), km.size(), km.file_offset_bytes(),
+                             km.prot(), -1, Monkeypatcher::MMAP_EXEC);
+  }
+
+  if (!t->vm()->has_vdso()) {
+    patch_auxv_vdso(t, AT_SYSINFO_EHDR, AT_IGNORE);
+  } else {
+    size_t librrpage_base = RR_PAGE_ADDR - AddressSpace::RRPAGE_RECORD_PAGE_OFFSET*PRELOAD_LIBRARY_PAGE_SIZE;
+    patch_auxv_vdso(t, AT_SYSINFO_EHDR, librrpage_base);
+  }
+}
+
+template <>
 void patch_at_preload_init_arch<X64Arch>(RecordTask* t,
                                          Monkeypatcher& patcher) {
   auto params = t->read_mem(
@@ -1478,7 +1513,21 @@ void patch_at_preload_init_arch<ARM64Arch>(RecordTask* t,
   }
 
   patcher.init_dynamic_syscall_patching(t, params.syscall_patch_hook_count,
-                                        params.syscall_patch_hooks);
+                                         params.syscall_patch_hooks);
+}
+
+template <>
+void patch_at_preload_init_arch<PPC64LEArch>(RecordTask* t,
+                                             Monkeypatcher& patcher) {
+  // PPC64LE uses orig_arg1() like aarch64 (syscall number in r0, first arg in r3)
+  auto params = t->read_mem(
+      remote_ptr<rrcall_init_preload_params<PPC64LEArch>>(t->regs().orig_arg1()));
+  if (!params.syscallbuf_enabled) {
+    return;
+  }
+
+  patcher.init_dynamic_syscall_patching(t, params.syscall_patch_hook_count,
+                                         params.syscall_patch_hooks);
 }
 
 void Monkeypatcher::patch_after_exec(RecordTask* t) {
@@ -1796,6 +1845,9 @@ void Monkeypatcher::patch_after_mmap(RecordTask* t, remote_ptr<void> start,
                                          offset_bytes, prot);
         }
       }
+      break;
+    case ppc64le:
+      // TODO: Add PPC64LE-specific monkeypatching if needed
       break;
   }
 }

@@ -311,6 +311,7 @@ static string rr_page_file_name(SupportedArch arch, const char** fname_out) {
   switch (arch) {
     case x86_64:
     case aarch64:
+    case ppc64le:
       fname = RRPAGE_LIB_FILENAME;
       break;
     case x86:

@@ -40,7 +40,7 @@ VirtualPerfCounterMonitor::VirtualPerfCounterMonitor(
 VirtualPerfCounterMonitor::~VirtualPerfCounterMonitor() { disable_interrupt(); }
 
 bool VirtualPerfCounterMonitor::emulate_ioctl(RecordTask* t, uint64_t* result) {
-  switch ((int)t->regs().arg2()) {
+  switch ((unsigned int)t->regs().arg2()) {
     case PERF_EVENT_IOC_ENABLE:
       *result = 0;
       enabled = true;

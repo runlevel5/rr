@@ -602,6 +602,13 @@ void ptrace_syscall_exit_legacy_arch<ARM64Arch>(Task*, Task*, const Registers&)
   return;
 }
 
+template <>
+void ptrace_syscall_exit_legacy_arch<PPC64LEArch>(Task*, Task*, const Registers&)
+{
+  // Nothing to do - unimplemented on this architecture
+  return;
+}
+
 template <typename Arch>
 void Task::on_syscall_exit_arch(int syscallno, const Registers& regs) {
   session().accumulate_syscall_performed();
@@ -1229,6 +1236,17 @@ const ExtraRegisters* Task::extra_regs_fallible() {
       return nullptr;
     }
     extra_registers.data_.resize(vec.iov_len);
+#elif defined(__powerpc64__)
+    LOG(debug) << "  (refreshing extra-register cache using FPR)";
+
+    extra_registers.format_ = ExtraRegisters::NT_FPR;
+    extra_registers.data_.resize(sizeof(PPC64LEArch::user_fpregs_struct));
+    struct iovec vec = { extra_registers.data_.data(),
+                          extra_registers.data_.size() };
+    if (fallible_ptrace(PTRACE_GETREGSET, NT_PRFPREG, &vec)) {
+      return nullptr;
+    }
+    extra_registers.data_.resize(vec.iov_len);
 #else
 #error need to define new extra_regs support
 #endif
@@ -1729,6 +1747,10 @@ bool Task::flush_regs() {
          we tried to set. But we will remember that our registers are dirty. */
       registers_dirty = false;
     }
+#elif defined(__powerpc64__)
+    if (ptrace_if_stopped(PTRACE_SETREGSET, NT_PRSTATUS, &ptrace_regs)) {
+      registers_dirty = false;
+    }
 #else
     #error "Unknown architecture"
 #endif
@@ -1748,6 +1770,14 @@ bool Task::flush_regs() {
          we tried to set. But we will remember that our registers are dirty. */
       orig_syscallno_dirty = false;
     }
+  }
+#elif defined(__powerpc64__)
+  // On PPC64LE, orig_gpr3 (original syscall arg) is part of pt_regs,
+  // set together with PTRACE_SETREGSET + NT_PRSTATUS above.
+  // The syscall number in r0 is also part of pt_regs.
+  if (orig_syscallno_dirty) {
+    // Already flushed as part of the register set above
+    orig_syscallno_dirty = false;
   }
 #endif
   return !registers_dirty;
@@ -2006,6 +2036,12 @@ template <> bool set_debug_regs_arch<ARM64Arch>(Task* t,
   // max_bp rather than cur_bp to make sure to clear out any unused slots
   return t->set_aarch64_debug_regs(NT_ARM_HW_BREAK, &bps, max_bp) &&
          t->set_aarch64_debug_regs(NT_ARM_HW_WATCH, &wps, max_wp);
+}
+
+template <> bool set_debug_regs_arch<PPC64LEArch>(Task*,
+                                                   const Task::HardwareWatchpoints& regs) {
+  // TODO: Implement PPC64LE hardware watchpoint support via PPC_PTRACE_SETHWDEBUG
+  return regs.empty();
 }
 
 static bool set_debug_regs_internal(Task* t, const Task::HardwareWatchpoints& regs) {
@@ -2390,6 +2426,13 @@ bool Task::did_waitpid(WaitStatus status) {
         more_ticks = hpc.stop(this, detect_transient_error);
       }
 #elif defined(__aarch64__)
+      struct iovec vec = { &ptrace_regs,
+                          sizeof(ptrace_regs) };
+      if (ptrace_if_stopped(PTRACE_GETREGSET, NT_PRSTATUS, &vec)) {
+        registers.set_from_ptrace(ptrace_regs);
+        more_ticks = hpc.stop(this, detect_transient_error);
+      }
+#elif defined(__powerpc64__)
       struct iovec vec = { &ptrace_regs,
                           sizeof(ptrace_regs) };
       if (ptrace_if_stopped(PTRACE_GETREGSET, NT_PRSTATUS, &vec)) {
@@ -3549,6 +3592,7 @@ template <typename Arch> void set_up_process_arch(const ScopedFd&);
 template <> void set_up_process_arch<X86Arch>(const ScopedFd& err_fd) { disable_tsc(err_fd); }
 template <> void set_up_process_arch<X64Arch>(const ScopedFd& err_fd) { disable_tsc(err_fd); }
 template <> void set_up_process_arch<ARM64Arch>(const ScopedFd&) {}
+template <> void set_up_process_arch<PPC64LEArch>(const ScopedFd&) {}
 
 void set_up_process_arch(SupportedArch arch, const ScopedFd& err_fd) {
   RR_ARCH_FUNCTION(set_up_process_arch, arch, err_fd);

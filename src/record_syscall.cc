@@ -1983,9 +1983,11 @@ static Switchable prepare_ioctl(RecordTask* t,
       case IOCTL_MASK_SIZE(TUNSETIFINDEX):
       case IOCTL_MASK_SIZE(TUNSETVNETLE):
       case IOCTL_MASK_SIZE(TUNSETVNETBE):
+#ifdef TCSETS2
       case IOCTL_MASK_SIZE(TCSETS2):
       case IOCTL_MASK_SIZE(TCSETSW2):
       case IOCTL_MASK_SIZE(TCSETSF2):
+#endif
         return PREVENT_SWITCH;
       case IOCTL_MASK_SIZE(USBDEVFS_GETDRIVER):
         // Reads and writes its parameter despite not having the _IOC_READ bit.
@@ -2121,7 +2123,9 @@ static Switchable prepare_ioctl(RecordTask* t,
     case IOCTL_MASK_SIZE(OTPGETREGIONINFO):
     case IOCTL_MASK_SIZE(ECCGETLAYOUT):
     case IOCTL_MASK_SIZE(ECCGETSTATS):
+#ifdef TCGETS2
     case IOCTL_MASK_SIZE(TCGETS2):
+#endif
       syscall_state.reg_parameter(3, size);
       return PREVENT_SWITCH;
 
@@ -2793,6 +2797,11 @@ static void prepare_ptrace_legacy(RecordTask* t,
 
 template <>
 void prepare_ptrace_legacy<ARM64Arch>(RecordTask*, TaskSyscallState&) {
+  // Nothing to do - unimplemented on this architecture
+}
+
+template <>
+void prepare_ptrace_legacy<PPC64LEArch>(RecordTask*, TaskSyscallState&) {
   // Nothing to do - unimplemented on this architecture
 }
 

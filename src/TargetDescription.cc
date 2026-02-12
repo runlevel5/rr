@@ -43,6 +43,10 @@ FeatureStream& operator<<(FeatureStream& stream, rr::SupportedArch arch) {
       stream << "aarch64";
       stream.arch_prefix = "aarch64-";
       break;
+    case rr::ppc64le:
+      stream << "powerpc:common64";
+      stream.arch_prefix = "power64-";
+      break;
   }
   stream << "</architecture>\n";
   return stream;
@@ -101,6 +105,10 @@ TargetDescription::TargetDescription(rr::SupportedArch arch,
       target_features.push_back(TargetFeature::Segment);
       break;
     case rr::aarch64:
+      target_features.push_back(TargetFeature::Core);
+      target_features.push_back(TargetFeature::FPU);
+      break;
+    case rr::ppc64le:
       target_features.push_back(TargetFeature::Core);
       target_features.push_back(TargetFeature::FPU);
       break;
