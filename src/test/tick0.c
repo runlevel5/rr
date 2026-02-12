@@ -13,7 +13,7 @@ const char exit_msg[] = "EXIT-SUCCESS\n";
 #define SYS_write 4
 #define SYS_exit 1
 #define SYS_getpid 20
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__powerpc64__)
 #define SYS_write 64
 #define SYS_exit 93
 #define SYS_getpid 172
@@ -46,6 +46,16 @@ unsigned long my_syscall(unsigned long syscall, unsigned long arg1,
                    : "+r"(x0)
                    : "r"(x1), "r"(x2), "r"(x8));
   ret = x0;
+#elif defined(__powerpc64__)
+  register unsigned long r0_reg __asm__("r0") = syscall;
+  register unsigned long r3_reg __asm__("r3") = arg1;
+  register unsigned long r4_reg __asm__("r4") = arg2;
+  register unsigned long r5_reg __asm__("r5") = arg3;
+  __asm__ volatile("sc\n\t"
+                   : "+r"(r3_reg)
+                   : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+                   : "cr0");
+  ret = r3_reg;
 #else
 #error define syscall here
 #endif

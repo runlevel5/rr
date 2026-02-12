@@ -46,6 +46,24 @@ static char my_write(int fd, void* buf, size_t size) {
       : "+r"(x0)
       : "r"(x1), "r"(x2), "r"(x8), "r"(x7));
   long ret = x0;
+#elif defined(__powerpc64__)
+  register long r0_reg __asm__("r0") = SYS_write;
+  register long r3_reg __asm__("r3") = (long)fd;
+  register long r4_reg __asm__("r4") = (long)buf;
+  register long r5_reg __asm__("r5") = (long)size;
+  register long r6_reg __asm__("r6") = (long)&ch;
+  asm("stdu 6, -16(1)\n\t"
+      "sc\n\t"
+      "nop\n\t"
+      "nop\n\t"
+      "nop\n\t"
+      "ld 6, 0(1)\n\t"
+      "addi 1, 1, 16\n\t"
+      "ld 3, 0(6)\n\t"
+      : "+r"(r3_reg), "+r"(r6_reg)
+      : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+      : "cr0", "memory");
+  long ret = r3_reg;
 #else
 #error Unknown architecture
 #endif

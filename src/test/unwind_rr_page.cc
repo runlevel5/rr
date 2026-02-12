@@ -34,6 +34,8 @@ void catcher(__attribute__((unused)) int signum,
     ip = ctx->uc_mcontext.gregs[REG_RIP];
 #elif defined(__aarch64__)
     ip = ctx->uc_mcontext.pc;
+#elif defined(__powerpc64__)
+    ip = ctx->uc_mcontext.gp_regs[32]; /* PT_NIP */
 #endif
     test_assert(_Unwind_FindEnclosingFunction((void*)ip) != NULL);
     atomic_puts("EXIT-SUCCESS");

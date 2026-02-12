@@ -125,6 +125,7 @@ int main(void) {
   atomic_printf("FIONREAD returned nread=%d\n", *nread);
 
   ALLOCATE_GUARD(tc2, 'i');
+#ifdef TCGETS2
   test_assert(0 == ioctl(fd, TCGETS2, tc));
   VERIFY_GUARD(tc2);
   atomic_printf("TCGETS2 returned { iflag=0x%x, oflag=0x%x, cflag=0x%x, "
@@ -138,6 +139,9 @@ int main(void) {
   // NB: leaving the TCSETS2 as the last word seems to mess up the terminal,
   // so fix it.
   test_assert(0 == ioctl(fd, TCSETS, tc));
+#else
+  (void)tc2;
+#endif
 
   atomic_puts("EXIT-SUCCESS");
   return 0;

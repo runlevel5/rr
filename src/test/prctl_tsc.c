@@ -11,6 +11,8 @@ static void skip_handler(__attribute__((unused)) int sig,
   ctx->uc_mcontext.gregs[REG_RIP] += 2;
 #elif defined(__aarch64__)
   ctx->uc_mcontext.pc += 4;
+#elif defined(__powerpc64__)
+  ctx->uc_mcontext.gp_regs[32] += 4;
 #else
 #error unknown architecture
 #endif

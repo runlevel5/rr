@@ -38,6 +38,15 @@ int main(void) {
                          "svc #0\n\t"
                          "nop\n\t"
                          "brk #0\n\t" :: "r"(x8));
+#elif defined(__powerpc64__)
+    register long r0_reg __asm__("r0") = SYS_geteuid;
+    __asm__ __volatile__("trap\n\t"
+                         "syscall1_addr: sc\n\t"
+                         "nop\n\t"
+                         "sc\n\t"
+                         "nop\n\t"
+                         "trap\n\t" :: "r"(r0_reg)
+                         : "cr0", "r3");
 #else
 #error Add support for new architecture here
 #endif

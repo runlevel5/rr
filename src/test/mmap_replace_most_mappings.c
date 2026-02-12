@@ -7,6 +7,8 @@
 #define RR_PAGE_ADDR 0x70000000
 #ifdef __aarch64__
 #define RR_THREAD_LOCALS_PAGE_ADDR 0x70010000
+#elif defined(__powerpc64__)
+#define RR_THREAD_LOCALS_PAGE_ADDR 0x70010000
 #else
 #define RR_THREAD_LOCALS_PAGE_ADDR 0x70001000
 #endif
@@ -88,6 +90,17 @@ __asm__("my_syscall:\n\t"
         "1:\n\t"
         "svc #0\n\t"
         "ret\n\t");
+#elif defined(__powerpc64__)
+__asm__("my_syscall:\n\t"
+        "mr 0,3\n\t"
+        "mr 3,4\n\t"
+        "mr 4,5\n\t"
+        "mr 5,6\n\t"
+        "mr 6,7\n\t"
+        "mr 7,8\n\t"
+        "mr 8,9\n\t"
+        "sc\n\t"
+        "blr\n\t");
 #else
 #error Fill in syscall here
 #endif
@@ -104,7 +117,7 @@ int main(void) {
     const int mmap_syscall =
 #ifdef __i386__
         RR_mmap2
-#elif defined(__x86_64__) || defined(__aarch64__)
+#elif defined(__x86_64__) || defined(__aarch64__) || defined(__powerpc64__)
         RR_mmap
 #else
 #error Fill in syscall here

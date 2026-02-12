@@ -11,6 +11,9 @@ int ip_after_breakpoint = 1;
 #elif defined(__aarch64__)
 char breakpoint_instruction[] = { 0x0, 0x0, 0x20, 0xd4 };
 int ip_after_breakpoint = 0;
+#elif defined(__powerpc64__)
+char breakpoint_instruction[] = { 0x08, 0x00, 0xe0, 0x7f };
+int ip_after_breakpoint = 0;
 #else
 #error Unknown architecture
 #endif

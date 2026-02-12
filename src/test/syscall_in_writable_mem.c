@@ -12,6 +12,9 @@ static char syscall_bytes[] =
 #elif defined(__aarch64__)
     { 0x01, 0x00, 0x00, 0xd4,   // svc #0
       0xc0, 0x03, 0x5f, 0xd6 } // ret
+#elif defined(__powerpc64__)
+    { 0x02, 0x00, 0x00, 0x44,   /* sc */
+      0x20, 0x00, 0x80, 0x4e }  /* blr */
 #endif
 ;
 
@@ -36,6 +39,18 @@ static void do_write(int fd, const char* p) {
                        : "+r"(x0)
                        : "r"(x1), "r"(x2), "r"(x7), "r"(x8));
   ret = x0;
+#elif defined(__powerpc64__)
+  register long r0_reg __asm__("r0") = SYS_write;
+  register long r3_reg __asm__("r3") = (long)fd;
+  register long r4_reg __asm__("r4") = (long)p;
+  register long r5_reg __asm__("r5") = (long)len;
+  register long r12_reg __asm__("r12") = (long)ptr;
+  __asm__ __volatile__("mtctr 12\n\t"
+                       "bctrl\n\t"
+                       : "+r"(r3_reg)
+                       : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg), "r"(r12_reg)
+                       : "cr0", "ctr", "lr");
+  ret = r3_reg;
 #else
 #error Unknown architecture
 #endif

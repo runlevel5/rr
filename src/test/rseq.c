@@ -52,6 +52,22 @@ static void do_section(void) {
     "mov %0, 1\n\t"
     "1:\n\t"
     : "+r"(did_abort), "=&r"(dummy2) : "m"(dummy));
+#elif defined(__powerpc64__)
+  long dummy2;
+  __asm__ __volatile__ (
+    "start_ip:\n\t"
+    "li %1, 1234\n\t"
+    "stw %1, %2\n\t"
+    "stw %1, %2\n\t"
+    "stw %1, %2\n\t"
+    "stw %1, %2\n\t"
+    "b 1f\n\t"
+    "end_ip:\n\t"
+    ".int 0x12345678\n\t"
+    "abort_ip:\n\t"
+    "li %0, 1\n\t"
+    "1:\n\t"
+    : "+r"(did_abort), "=&r"(dummy2) : "m"(dummy));
 #endif
   if (did_abort) {
     ++jump_aborts;

@@ -11,6 +11,8 @@
 #include "SyscallEnumsForTestsX64.generated"
 #elif defined(__aarch64__)
 #include "SyscallEnumsForTestsGeneric.generated"
+#elif defined(__powerpc64__)
+#include "SyscallEnumsForTestsGeneric.generated"
 #else
 #error Unknown architecture
 #endif
@@ -44,6 +46,20 @@ static inline uintptr_t unbufferable_syscall(uintptr_t syscall, uintptr_t arg1,
                    : "+r"(x0)
                    : "r"(x1), "r"(x2), "r"(x8));
   ret = x0;
+#elif defined(__powerpc64__)
+  register long r0_reg __asm__("r0") = syscall;
+  register long r3_reg __asm__("r3") = (long)arg1;
+  register long r4_reg __asm__("r4") = (long)arg2;
+  register long r5_reg __asm__("r5") = (long)arg3;
+  /* Use b 1f; nop; 1: sc pattern to prevent syscallbuf patching */
+  __asm__ volatile("b 1f\n\t"
+                   "nop\n"
+                   "1:\n\t"
+                   "sc\n\t"
+                   : "+r"(r3_reg)
+                   : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+                   : "cr0");
+  ret = r3_reg;
 #else
 #error define syscall here
 #endif

@@ -5,6 +5,8 @@
 #define ORIG_SYSCALLNO orig_rax
 #elif defined(__aarch64__)
 #define ORIG_SYSCALLNO regs[8]
+#elif defined(__powerpc64__)
+#define ORIG_SYSCALLNO gpr[0]
 #else
 #error unknown architecture
 #endif
@@ -15,6 +17,8 @@
 #define SYSCALL_RESULT rax
 #elif defined(__aarch64__)
 #define SYSCALL_RESULT regs[0]
+#elif defined(__powerpc64__)
+#define SYSCALL_RESULT gpr[3]
 #else
 #error unknown architecture
 #endif
@@ -25,6 +29,8 @@
 #define SYSCALL_ARG1 rdi
 #elif defined(__aarch64__)
 #define SYSCALL_ARG1 regs[0]
+#elif defined(__powerpc64__)
+#define SYSCALL_ARG1 gpr[3]
 #else
 #error unknown architecture
 #endif
@@ -35,6 +41,8 @@
 #define IP rip
 #elif defined(__aarch64__)
 #define IP pc
+#elif defined(__powerpc64__)
+#define IP nip
 #else
 #error unknown architecture
 #endif
@@ -45,13 +53,15 @@
 #define SP rsp
 #elif defined(__aarch64__)
 #define SP sp
+#elif defined(__powerpc64__)
+#define SP gpr[1]
 #else
 #error unknown architecture
 #endif
 
 #if defined(__i386__) || defined(__x86_64__)
 #define SYSCALL_SIZE 2
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__powerpc64__)
 #define SYSCALL_SIZE 4
 #else
 #error unknown architecture
@@ -91,6 +101,9 @@ void ptrace_change_syscall(pid_t child, struct user_regs_struct *regs, int new_s
   (void)regs;
   struct iovec iov = { .iov_base=&new_syscall, .iov_len=sizeof(new_syscall) };
   test_assert(0 == ptrace(PTRACE_SETREGSET, child, NT_ARM_SYSTEM_CALL, &iov));
+#elif defined(__powerpc64__)
+  regs->gpr[0] = new_syscall;
+  ptrace_setregs(child, regs);
 #else
 #error "Unknown architecture"
 #endif
@@ -125,6 +138,17 @@ static uid_t __attribute__((noinline,unused)) my_geteuid(void) {
                        : "=r"(x0)
                        : "r"(x8));
   r = x0;
+#elif defined(__powerpc64__)
+  register long r0 __asm__("r0") = SYS_geteuid;
+  register long r3 __asm__("r3");
+  __asm__ __volatile__("syscall_addr: sc\n\t"
+                       "nop\n\t"
+                       "nop\n\t"
+                       "nop\n\t"
+                       : "=r"(r3)
+                       : "r"(r0)
+                       : "cr0");
+  r = r3;
 #else
 #error Unknown architecture
 #endif
@@ -135,7 +159,7 @@ void skip_breakpoint(pid_t child) {
 #if defined(__i386__) || defined(__x86_64__)
   (void)child;
   return;
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__powerpc64__)
   struct user_regs_struct regs;
   ptrace_getregs(child, &regs);
   regs.IP += 4;

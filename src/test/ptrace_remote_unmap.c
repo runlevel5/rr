@@ -21,6 +21,8 @@ static __attribute__((noinline, used)) void my_syscall(void) {
   __asm__ __volatile__("syscall_addr: syscall\n\t");
 #elif defined(__aarch64__)
   __asm__ __volatile__("syscall_addr: svc #0\n\tbrk #0\n\t");
+#elif defined(__powerpc64__)
+  __asm__ __volatile__("syscall_addr: sc\n\ttrap\n\t" ::: "cr0");
 #endif
 }
 
@@ -51,6 +53,11 @@ void munmap_remote(pid_t child, uintptr_t start, size_t size) {
   regs.regs[8] = SYS_munmap;
   regs.regs[0] = start;
   regs.regs[1] = size;
+#elif defined(__powerpc64__)
+  regs.nip = child_syscall_addr;
+  regs.gpr[0] = __NR_munmap;
+  regs.gpr[3] = start;
+  regs.gpr[4] = size;
 #else
 #error unsupported architecture
 #endif
@@ -75,6 +82,8 @@ void munmap_remote(pid_t child, uintptr_t start, size_t size) {
   test_assert(regs.rax == 0);
 #elif defined(__aarch64__)
   test_assert(regs.regs[0] == 0);
+#elif defined(__powerpc64__)
+  test_assert(regs.gpr[3] == 0);
 #else
 #error unsupported architecture
 #endif

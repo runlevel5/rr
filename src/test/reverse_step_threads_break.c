@@ -38,6 +38,16 @@ static size_t my_read(int fd, void* buf, size_t size) {
           : "r"(x1), "r"(x2), "r"(x8)
           : "memory");
   ret = x0;
+#elif defined(__powerpc64__)
+  register long r0 __asm__ ("r0") = SYS_read;
+  register long r3 __asm__ ("r3") = fd;
+  register void *r4 __asm__ ("r4") = buf;
+  register long r5 __asm__ ("r5") = size;
+  __asm__("sc\n\t"
+          : "+r"(r3)
+          : "r"(r0), "r"(r4), "r"(r5)
+          : "memory", "cr0");
+  ret = r3;
 #else
 #error define syscall here
 #endif

@@ -90,6 +90,11 @@ enum CpuMicroarch {
   AppleM2Blizzard,
   AppleM2Avalanche,
   LastARM = AppleM2Avalanche,
+  FirstPPC64,
+  IBMPower8 = FirstPPC64,
+  IBMPower9,
+  IBMPower10,
+  LastPPC64 = IBMPower10,
 };
 
 /*
@@ -209,6 +214,9 @@ static const PmuConfig pmu_configs[] = {
     "apple_blizzard_pmu", 0x8c, -1, -1 },
   { AppleM2Avalanche, "Apple M2 Avalanche", 0x90, 0, 0, 1000, PMU_TICKS_TAKEN_BRANCHES,
     "apple_avalanche_pmu", 0x8c, -1, -1 },
+  { IBMPower8, "IBM POWER8", 0x10012, 0, 0, 10000, PMU_TICKS_TAKEN_BRANCHES },
+  { IBMPower9, "IBM POWER9", 0x200fa, 0, 0, 10000, PMU_TICKS_TAKEN_BRANCHES },
+  { IBMPower10, "IBM POWER10", 0x200fa, 0, 0, 10000, PMU_TICKS_TAKEN_BRANCHES },
 };
 
 /* ==== End copying from PerfCounters.cc ==== */
@@ -668,6 +676,71 @@ static std::vector<CpuMicroarch> compute_cpu_microarchs() {
 /* ==== End copying from PerfCounters_aarch64.h ==== */
 #endif
 
+#if defined(__powerpc64__)
+/* ==== Copied from PerfCounters_ppc64le.h ==== */
+
+/**
+ * Return the detected, known microarchitecture of this CPU, or don't
+ * return; i.e. never return UnknownCpu.
+ */
+static CpuMicroarch compute_cpu_microarch(uint16_t pvr_version) {
+  switch (pvr_version) {
+  case 0x004b: // POWER8
+  case 0x004c: // POWER8NVL
+  case 0x004d: // POWER8E
+    return IBMPower8;
+  case 0x004e: // POWER9
+    return IBMPower9;
+  case 0x0080: // POWER10
+    return IBMPower10;
+  }
+  die("Unknown PPC64LE CPU type");
+  return UnknownCpu; // not reached
+}
+
+/**
+ * Parse PVR from /proc/cpuinfo. Each CPU block has a line like:
+ *   revision	: 2.3 (pvr 004e 1203)
+ */
+static std::vector<CpuMicroarch> compute_cpu_microarchs() {
+  std::ifstream file("/proc/cpuinfo");
+  if (!file) {
+    die("Failed to open /proc/cpuinfo");
+  }
+
+  uint16_t first_pvr = 0;
+  bool first_set = false;
+  int cpu_count = 0;
+
+  for (std::string line; std::getline(file, line);) {
+    // Look for "revision" lines containing "pvr"
+    auto pvr_pos = line.find("pvr ");
+    if (pvr_pos == std::string::npos) {
+      continue;
+    }
+    // Parse "pvr XXXX YYYY"
+    pvr_pos += 4; // skip "pvr "
+    char *end;
+    unsigned long version = std::strtoul(line.c_str() + pvr_pos, &end, 16);
+
+    if (!first_set) {
+      first_pvr = (uint16_t)version;
+      first_set = true;
+    }
+
+    cpu_count++;
+  }
+
+  if (cpu_count == 0) {
+    die("Failed to read PVR from /proc/cpuinfo");
+  }
+
+  return { compute_cpu_microarch(first_pvr) };
+}
+
+/* ==== End copying from PerfCounters_ppc64le.h ==== */
+#endif
+
 static int parent_to_child_fds[2];
 static int child_to_parent_fds[2];
 static char do_test_ticks_basic;
@@ -709,6 +782,27 @@ static void child_wait(void) {
   __asm__ volatile("svc #0\n\t"
                    : "+r"(x0)
                    : "r"(x1), "r"(x2), "r"(x8));
+#elif defined(__powerpc64__)
+  /* write(child_to_parent_fds[1], buf, 1) */
+  register long r0_reg __asm__("r0") = __NR_write;
+  register long r3_reg __asm__("r3") = child_to_parent_fds[1];
+  register long r4_reg __asm__("r4") = (long)"x";
+  register long r5_reg __asm__("r5") = 1;
+  /* Use hand-rolled syscalls to avoid conditional branches (e.g. setting errno) */
+  __asm__ volatile("sc\n\t"
+                   : "+r"(r3_reg)
+                   : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+                   : "cr0", "ctr", "memory");
+  char buf;
+  r0_reg = __NR_read;
+  r3_reg = parent_to_child_fds[0];
+  r4_reg = (long)&buf;
+  r5_reg = 1;
+  /* read(parent_to_child_fds[0], buf, 1) */
+  __asm__ volatile("sc\n\t"
+                   : "+r"(r3_reg)
+                   : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+                   : "cr0", "ctr", "memory");
 #endif
 }
 
@@ -755,6 +849,20 @@ void test_ticks_syscalls(void) {
     __asm__ volatile("svc #0\n\t"
                      : "+r"(x0)
                      : "r"(x8));
+#elif defined(__powerpc64__)
+    register long r0_reg __asm__("r0") = __NR_getrandom;
+    register long r3_reg __asm__("r3") = (long)buf;
+    register long r4_reg __asm__("r4") = buflen;
+    register long r5_reg __asm__("r5") = 0;
+    __asm__ volatile("sc\n\t"
+                     : "+r"(r3_reg)
+                     : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+                     : "cr0", "ctr", "memory");
+    r0_reg = __NR_sched_yield;
+    __asm__ volatile("sc\n\t"
+                     : "+r"(r3_reg)
+                     : "r"(r0_reg)
+                     : "cr0", "ctr", "memory");
 #endif
   }
   child_wait();

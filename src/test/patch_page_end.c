@@ -23,6 +23,11 @@ static const uint8_t code[] = {
     0x1, 0x0, 0x0, 0xd4,    // svc #0
     0xc0, 0x03, 0x5f, 0xd6, // ret
 };
+#elif defined(__powerpc64__)
+static const uint8_t code[] = {
+    0x02, 0x00, 0x00, 0x44, // sc
+    0x20, 0x00, 0x80, 0x4e, // blr
+};
 #else
   #error unsupported arch
 #endif
@@ -36,6 +41,12 @@ static long do_call(uint8_t* p) {
   register long x0 __asm__("x0") = 0;
   __asm__ __volatile__("blr %2" : "=r"(x0) : "r"(x8), "r"(p) : "x30"); // x30 = lr
   ret = x0;
+#elif defined(__powerpc64__)
+  register long r0 __asm__("r0") = SYS_getpid;
+  register long r3 __asm__("r3") = 0;
+  register long r12 __asm__("r12") = (long)p;
+  __asm__ __volatile__("mtctr %2\n\tbctrl" : "+r"(r3) : "r"(r0), "r"(r12) : "ctr", "lr", "cr0");
+  ret = r3;
 #else
   #error unsupported arch
 #endif
@@ -51,6 +62,11 @@ static void check_patch(uint8_t* p)
   memcpy(&inst, p, sizeof(inst));
   // b to immediate instruction
   test_assert((inst & 0xfc000000) == 0x14000000);
+#elif defined(__powerpc64__)
+  uint32_t inst;
+  memcpy(&inst, p, sizeof(inst));
+  // b to immediate instruction (PPC64 unconditional branch)
+  test_assert((inst & 0xfc000000) == 0x48000000);
 #else
   #error unsupported arch
 #endif

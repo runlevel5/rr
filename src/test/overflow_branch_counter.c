@@ -46,6 +46,14 @@ int main(void) {
       "ldr %1, %2\n\t"
       "cmp %w1, %w0\n\t"
       "bne 1b" : "+r"(counter) : "r"(tmp), "m"(caught_sig));
+#elif defined(__powerpc64__)
+  register long tmp __asm__("r5") = 0;
+  asm("1: addi %0, %0, 1\n\t"
+      "lwz %1, %2\n\t"
+      "cmpwi %1, 0\n\t"
+      "beq 1b\n\t"
+      : "+r"(counter), "+r"(tmp)
+      : "m"(caught_sig));
 #else
 #error Unknown architecture
 #endif

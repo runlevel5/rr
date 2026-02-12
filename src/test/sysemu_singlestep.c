@@ -32,6 +32,18 @@ int main(void) {
                        "stadd w1, %0\n\t"
                        : "+Q"(var), "+r"(x0)
                        : "r"(x8), "r"(x1));
+#elif defined(__powerpc64__)
+  register long r0_reg __asm__("r0") = SYS_gettid;
+  register long r3_reg __asm__("r3");
+  /* Use lwarx/stwcx. for an atomic non-idempotent increment */
+  __asm__ __volatile__("sc\n\t"
+                       "1: lwarx 5, 0, %1\n\t"
+                       "addi 5, 5, 1\n\t"
+                       "stwcx. 5, 0, %1\n\t"
+                       "bne- 1b\n\t"
+                       : "=r"(r3_reg)
+                       : "r"(&var), "r"(r0_reg)
+                       : "r5", "cr0", "memory");
 #else
 #error Define your architecture here
 #endif

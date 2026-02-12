@@ -34,6 +34,19 @@ static void my_exec(const char* filename, const char** argv,
                        "svc #0"
                        : "+r"(x0)
                        : "r"(x8), "r"(x1), "r"(x2));
+#elif defined(__powerpc64__)
+  register long r0_reg __asm__("r0") = SYS_execve;
+  register long r3_reg __asm__("r3") = (long)filename;
+  register long r4_reg __asm__("r4") = (long)argv;
+  register long r5_reg __asm__("r5") = (long)envp;
+  /* Use b 1f; nop; 1: sc pattern to prevent syscallbuf patching */
+  __asm__ __volatile__("b 1f\n\t"
+                       "nop\n"
+                       "1:\n\t"
+                       "sc"
+                       : "+r"(r3_reg)
+                       : "r"(r0_reg), "r"(r4_reg), "r"(r5_reg)
+                       : "cr0");
 #else
 #error Unknown architecture
 #endif

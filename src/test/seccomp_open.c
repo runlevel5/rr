@@ -13,6 +13,8 @@ static void handler(int sig, siginfo_t* si, void* p) {
   int syscallno = ctx->uc_mcontext.gregs[REG_RAX];
 #elif defined(__aarch64__)
   int syscallno = ctx->uc_mcontext.regs[8];
+#elif defined(__powerpc64__)
+  int syscallno = ctx->uc_mcontext.gp_regs[0];
 #else
 #error define architecture here
 #endif
@@ -31,6 +33,8 @@ static void handler(int sig, siginfo_t* si, void* p) {
   ctx->uc_mcontext.gregs[REG_RAX] = return_value;
 #elif defined(__aarch64__)
   ctx->uc_mcontext.regs[0] = return_value;
+#elif defined(__powerpc64__)
+  ctx->uc_mcontext.gp_regs[3] = return_value;
 #else
 #error define architecture here
 #endif

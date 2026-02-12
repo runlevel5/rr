@@ -19,6 +19,8 @@ static int addr_bits(void) {
   return 47;
 #elif defined(__aarch64__)
   return 48;
+#elif defined(__powerpc64__)
+  return 46;
 #else
 #error Define your architecture here
 #endif

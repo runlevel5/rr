@@ -17,6 +17,13 @@ __asm__ ("my_syscall: mov x8, x0\n\t"
          "1:\n\t"
          "syscall_instruction: svc #0\n\t"
          "ret");
+#elif defined(__powerpc64__)
+__asm__ ("my_syscall: mr 0, 3\n\t"
+         "b 1f\n\t"
+         "nop\n"
+         "1:\n\t"
+         "syscall_instruction: sc\n\t"
+         "blr");
 #else
 #error define syscall here
 #endif

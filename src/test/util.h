@@ -103,6 +103,11 @@
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/user.h>
+#if defined(__powerpc64__)
+/* PPC64 doesn't define struct user_regs_struct; use struct pt_regs instead */
+#include <asm/ptrace.h>
+#define user_regs_struct pt_regs
+#endif
 #include <sys/utsname.h>
 #include <sys/vfs.h>
 #include <sys/wait.h>
@@ -225,6 +230,9 @@ inline static void trigger_timer_counter_trap(void) {
   rdtsc();
 #elif defined(__aarch64__)
   __asm__ __volatile__("mrs xzr, cntvct_el0");
+#elif defined(__powerpc64__)
+  /* Read timebase register to trigger a timer counter trap */
+  __asm__ __volatile__("mftb 3" ::: "r3");
 #else
 #error "Unknown architecture"
 #endif
@@ -263,6 +271,10 @@ inline static size_t ceil_page_size(size_t size) {
  * should always cause SIGILL
  */
 #define undefined_instr() __asm__("mrs x0, S3_6_C15_C8_0")
+#elif defined(__powerpc64__)
+#define debug_trap() __asm__("trap")
+/* Execute a privileged mtspr instruction to generate SIGILL */
+#define undefined_instr() __asm__("mtspr 22, 3")
 #else
 #error "Unknown architecture"
 #endif

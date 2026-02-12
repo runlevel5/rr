@@ -57,7 +57,7 @@ int main(void) {
     for (unsigned int i=0; i < fm->fm_mapped_extents; i++) {
       struct fiemap_extent* fe = fm->fm_extents + i;
       atomic_printf("i=%d fe_logical=0x%llx fe_physical=0x%llx fe_length=0x%llx fe_flags=0x%x\n", i,
-                    fe->fe_logical, fe->fe_physical, fe->fe_length, fe->fe_flags);
+                    (unsigned long long)fe->fe_logical, (unsigned long long)fe->fe_physical, (unsigned long long)fe->fe_length, fe->fe_flags);
     }
   }
 

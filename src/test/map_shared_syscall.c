@@ -16,6 +16,11 @@ static uintptr_t my_syscall(uintptr_t syscall, uintptr_t arg1) {
   register long x0 __asm__("x0") = (long)arg1;
   __asm__ volatile("svc #0\n\t" : "+r"(x0) : "r"(x8));
   ret = x0;
+#elif defined(__powerpc64__)
+  register long r0 __asm__("r0") = syscall;
+  register long r3 __asm__("r3") = (long)arg1;
+  __asm__ volatile("sc\n\t" : "+r"(r3) : "r"(r0) : "cr0");
+  ret = r3;
 #else
 #error define syscall here
 #endif

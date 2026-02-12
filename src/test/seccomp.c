@@ -17,6 +17,8 @@ static void handler(int sig, siginfo_t* si, void* p) {
   int syscallno = ctx->uc_mcontext.gregs[REG_RAX];
 #elif defined(__aarch64__)
   int syscallno = ctx->uc_mcontext.regs[8];
+#elif defined(__powerpc64__)
+  int syscallno = ctx->uc_mcontext.gp_regs[0];
 #else
 #error define architecture here
 #endif
@@ -43,6 +45,8 @@ static void handler(int sig, siginfo_t* si, void* p) {
   test_assert((intptr_t)si->si_call_addr == ctx->uc_mcontext.gregs[REG_RIP]);
 #elif defined(__aarch64__)
   test_assert((uintptr_t)si->si_call_addr == ctx->uc_mcontext.pc);
+#elif defined(__powerpc64__)
+  test_assert((uintptr_t)si->si_call_addr == ctx->uc_mcontext.gp_regs[32]);
 #else
 #error define architecture here
 #endif
@@ -55,6 +59,8 @@ static void handler(int sig, siginfo_t* si, void* p) {
   ctx->uc_mcontext.gregs[REG_RAX] = return_value;
 #elif defined(__aarch64__)
   ctx->uc_mcontext.regs[0] = return_value;
+#elif defined(__powerpc64__)
+  ctx->uc_mcontext.gp_regs[3] = return_value;
 #else
 #error define architecture here
 #endif

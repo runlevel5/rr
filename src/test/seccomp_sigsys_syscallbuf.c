@@ -15,6 +15,9 @@ static void handler(int sig, __attribute__((unused)) siginfo_t* si, void* p) {
 #elif defined(__aarch64__)
   tv = ctx->uc_mcontext.regs[0];
   ctx->uc_mcontext.regs[0] = 0;
+#elif defined(__powerpc64__)
+  tv = ctx->uc_mcontext.gp_regs[3];
+  ctx->uc_mcontext.gp_regs[3] = 0;
 #else
 #error define architecture here
 #endif

@@ -11,6 +11,8 @@ static void handler(int sig, __attribute__((unused)) siginfo_t* si, void* p) {
   ctx->uc_mcontext.gregs[REG_RAX] = 42;
 #elif defined(__aarch64__)
   ctx->uc_mcontext.regs[0] = 42;
+#elif defined(__powerpc64__)
+  ctx->uc_mcontext.gp_regs[3] = 42;
 #else
 #error define architecture here
 #endif
