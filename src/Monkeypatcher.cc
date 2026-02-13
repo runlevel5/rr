@@ -1544,19 +1544,20 @@ bool Monkeypatcher::try_patch_syscall_aarch64(RecordTask* t, remote_code_ptr ip,
 }
 
 bool Monkeypatcher::try_patch_syscall_ppc64le(RecordTask* t, remote_code_ptr ip, bool entering_syscall) {
-  // PPC64LE: ip points to the instruction after `sc` (ip = sc_addr + 4).
-  // Read the `sc` instruction and the one before it.
+  // PPC64LE: ip points to the instruction after `sc`/`scv` (ip = sc_addr + 4).
+  // Read the syscall instruction and the one before it.
   uint32_t inst[2] = {0, 0};
   size_t bytes_count = t->read_bytes_fallible(ip.to_data_ptr<uint8_t>() - 8, 8, &inst);
-  if (bytes_count < sizeof(inst) || inst[1] != 0x44000002) {
+  // Accept both sc (0x44000002) and scv 0 (0x44000001)
+  if (bytes_count < sizeof(inst) || (inst[1] != 0x44000002 && inst[1] != 0x44000001)) {
     LOG(debug) << "Declining to patch syscall at "
-               << ip - 4 << " for unexpected instruction";
+               << ip - 4 << " for unexpected instruction 0x" << std::hex << inst[1];
     tried_to_patch_syscall_addresses.insert(ip);
     return false;
   }
-  // Check if the preceding instruction is loading clone syscall number (220)
-  // into r0. PPC64LE: li r0, 220 = addi r0, 0, 220 = 0x380000dc
-  if (inst[0] == 0x380000dc) {
+  // Check if the preceding instruction is loading clone syscall number (120)
+  // into r0. PPC64LE: li r0, 120 = addi r0, 0, 120 = 0x38000078
+  if (inst[0] == 0x38000078) {
     // Clone may either cause the new and the old process to share stack (vfork)
     // or replacing the stack (pthread_create)
     // and requires special handling on the caller.
@@ -1568,9 +1569,20 @@ bool Monkeypatcher::try_patch_syscall_ppc64le(RecordTask* t, remote_code_ptr ip,
     return false;
   }
 
-  ASSERT(t, (syscall_hooks.size() == 1 && syscall_hooks[0].patch_region_length == 4 &&
-             memcmp(syscall_hooks[0].patch_region_bytes, &inst[1], 4) == 0))
-    << "Unknown syscall hook";
+  // We already validated that inst[1] is sc or scv above.
+  // Find the matching hook for the actual instruction bytes.
+  uint8_t syscall_bytes[4];
+  memcpy(syscall_bytes, &inst[1], 4);
+  const syscall_patch_hook* matching_hook = nullptr;
+  for (const auto& hook : syscall_hooks) {
+    if (hook.patch_region_length == 4 &&
+        memcmp(syscall_bytes, hook.patch_region_bytes, 4) == 0) {
+      matching_hook = &hook;
+      break;
+    }
+  }
+  ASSERT(t, matching_hook)
+    << "No matching syscall hook for instruction at " << ip - 4;
 
   if (!safe_for_syscall_patching(ip - 4, ip, t)) {
     LOG(debug)
@@ -1587,7 +1599,7 @@ bool Monkeypatcher::try_patch_syscall_ppc64le(RecordTask* t, remote_code_ptr ip,
   LOG(debug) << "Patching syscall at " << ip - 4 << " syscall "
              << syscall_name(t->regs().original_syscallno(), ppc64le) << " tid " << t->tid;
 
-  auto success = patch_syscall_with_hook(*this, t, syscall_hooks[0], ip - 4, 4, 0);
+  auto success = patch_syscall_with_hook(*this, t, *matching_hook, ip - 4, 4, 0);
   if (!success && entering_syscall) {
     // Need to reenter the syscall to undo exit_syscall_and_prepare_restart
     if (!t->enter_syscall(ppc64le)) {

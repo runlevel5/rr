@@ -286,8 +286,10 @@ size_t ExtraRegisters::read_register(uint8_t* buf, GdbServerRegister regno,
         reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpr[0]) +
           ((regno - DREG_PPC64_F0) * sizeof(uint64_t)), sizeof(uint64_t));
       } else if (regno == DREG_PPC64_FPSCR) {
+        // GDB expects FPSCR as 32-bit (per power64-fpu.xml).
+        // The kernel stores it as 64-bit but the upper bits are reserved/zero.
         reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpscr),
-                           sizeof(uint64_t));
+                           sizeof(uint32_t));
       } else {
         *defined = false;
         return 0;
@@ -366,8 +368,10 @@ bool ExtraRegisters::write_register(GdbServerRegister regno, const void* value,
         reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpr[0]) +
           ((regno - DREG_PPC64_F0) * sizeof(uint64_t)), sizeof(uint64_t));
       } else if (regno == DREG_PPC64_FPSCR) {
+        // GDB sends FPSCR as 32-bit (per power64-fpu.xml).
+        // Write only the low 32 bits into the 64-bit kernel field.
         reg_data = RegData(offsetof(PPC64LEArch::user_fpregs_struct, fpscr),
-                           sizeof(uint64_t));
+                           sizeof(uint32_t));
       } else {
         return false;
       }

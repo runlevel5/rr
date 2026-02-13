@@ -7,21 +7,29 @@ class BaseSyscall(object):
     """
 
     # Take **kwargs and ignore to make life easier on RegularSyscall.
-    def __init__(self, all=None, x86=None, x64=None, generic=None, **kwargs):
+    def __init__(
+        self, all=None, x86=None, x64=None, generic=None, ppc64=None, **kwargs
+    ):
         if all:
             x86 = all
             x64 = all
             generic = all
-        assert x86 or x64       # Must exist on one architecture.
+            if ppc64 is None:
+                ppc64 = all
+        assert x86 or x64  # Must exist on one architecture.
         self.x86 = x86
         self.x64 = x64
         self.generic = generic
+        self.ppc64 = ppc64
         assert len(kwargs) == 0
+
 
 class RestartSyscall(BaseSyscall):
     """A special class for the restart_syscall syscall."""
+
     def __init__(self, **kwargs):
         BaseSyscall.__init__(self, **kwargs)
+
 
 class UnsupportedSyscall(BaseSyscall):
     """A syscall that is unsupported by rr.
@@ -30,8 +38,10 @@ class UnsupportedSyscall(BaseSyscall):
     can be displayed in error messages, if nothing else.  They also serve as
     useful documentation.
     """
+
     def __init__(self, **kwargs):
         BaseSyscall.__init__(self, **kwargs)
+
 
 class InvalidSyscall(UnsupportedSyscall):
     """A syscall that is unsupported by rr and unimplemented by Linux.
@@ -40,8 +50,10 @@ class InvalidSyscall(UnsupportedSyscall):
     by rr from other UnsupportedSyscalls, to help us track the completeness
     of rr's syscall support.
     """
+
     def __init__(self, **kwargs):
         UnsupportedSyscall.__init__(self, **kwargs)
+
 
 class RegularSyscall(BaseSyscall):
     """A syscall for which replay information may be recorded automatically.
@@ -56,35 +68,39 @@ class RegularSyscall(BaseSyscall):
     and 64-bit processes), types should be specified using Arch instead of
     referring directly to the host system types.
     """
+
     def __init__(self, **kwargs):
-        for a in range(1,6):
-            arg = 'arg' + str(a)
+        for a in range(1, 6):
+            arg = "arg" + str(a)
             if arg in kwargs:
                 self.__setattr__(arg, kwargs[arg])
                 kwargs.pop(arg)
         BaseSyscall.__init__(self, **kwargs)
 
+
 class EmulatedSyscall(RegularSyscall):
-    """A wrapper for regular syscalls.
-    """
+    """A wrapper for regular syscalls."""
+
     def __init__(self, **kwargs):
         RegularSyscall.__init__(self, **kwargs)
 
+
 class IrregularEmulatedSyscall(BaseSyscall):
-    """A wrapper for irregular syscalls.
-    """
+    """A wrapper for irregular syscalls."""
+
     def __init__(self, **kwargs):
         BaseSyscall.__init__(self, **kwargs)
+
 
 #  void exit(int status)
 #
 # The exit() function causes normal process termination and the value
 # of status & 0377 is returned to the parent (see wait(2)).
-exit = IrregularEmulatedSyscall(x86=1, x64=60, generic=93)
+exit = IrregularEmulatedSyscall(x86=1, x64=60, generic=93, ppc64=1)
 
 # Obsolete, glibc calls clone() instead.
 # But Google Breakpad uses it!
-fork = IrregularEmulatedSyscall(x86=2, x64=57)
+fork = IrregularEmulatedSyscall(x86=2, x64=57, ppc64=2)
 
 #  ssize_t read(int fd, void *buf, size_t count);
 #
@@ -92,7 +108,7 @@ fork = IrregularEmulatedSyscall(x86=2, x64=57)
 # into the buffer starting at buf.
 #
 # CHECKED: (trace->recorded_regs.eax > 0)
-read = IrregularEmulatedSyscall(x86=3, x64=0, generic=63)
+read = IrregularEmulatedSyscall(x86=3, x64=0, generic=63, ppc64=3)
 
 #  ssize_t write(int fd, const void *buf, size_t count);
 #
@@ -104,7 +120,7 @@ read = IrregularEmulatedSyscall(x86=3, x64=0, generic=63)
 #
 # Note: write isn't irregular per se; we hook it to redirect output
 # to stdout/stderr during replay.
-write = IrregularEmulatedSyscall(x86=4, x64=1, generic=64)
+write = IrregularEmulatedSyscall(x86=4, x64=1, generic=64, ppc64=4)
 
 #  int open(const char *pathname, int flags)
 #  int open(const char *pathname, int flags, mode_t mode)
@@ -114,7 +130,7 @@ write = IrregularEmulatedSyscall(x86=4, x64=1, generic=64)
 # (read(2), write(2), lseek(2), fcntl(2), etc.).  The file descriptor
 # returned by a successful call will be the lowest-numbered file
 # descriptor not currently open for the process.
-open = IrregularEmulatedSyscall(x86=5, x64=2)
+open = IrregularEmulatedSyscall(x86=5, x64=2, ppc64=5)
 
 #  int close(int fd)
 #
@@ -123,7 +139,7 @@ open = IrregularEmulatedSyscall(x86=5, x64=2)
 # on the file it was associated with, and owned by the process, are
 # removed (regardless of the file descriptor that was used to obtain
 # the lock).
-close = IrregularEmulatedSyscall(x86=6, x64=3, generic=57)
+close = IrregularEmulatedSyscall(x86=6, x64=3, generic=57, ppc64=6)
 
 #  int close_range(unsigned int first, unsigned int last, unsigned int flags);
 #
@@ -140,19 +156,19 @@ close_range = IrregularEmulatedSyscall(all=436)
 # default, waitpid() waits only for terminated children, but this
 # behavior is modifiable via the options argument, as described
 # below....
-waitpid = IrregularEmulatedSyscall(x86=7)
+waitpid = IrregularEmulatedSyscall(x86=7, ppc64=7)
 
 #  int creat(const char *pathname, mode_t mode);
 #
 # creat() is equivalent to open() with flags equal to
 # O_CREAT|O_WRONLY|O_TRUNC.
-creat = EmulatedSyscall(x86=8, x64=85)
+creat = EmulatedSyscall(x86=8, x64=85, ppc64=8)
 
 #  int link(const char *oldpath, const char *newpath);
 #
 # link() creates a new link (also known as a hard link) to an
 # existing file.
-link = EmulatedSyscall(x86=9, x64=86)
+link = EmulatedSyscall(x86=9, x64=86, ppc64=9)
 
 #  int unlink(const char *path);
 #
@@ -162,56 +178,56 @@ link = EmulatedSyscall(x86=9, x64=86)
 # contents of the symbolic link. Otherwise, unlink() shall remove the
 # link named by the pathname pointed to by path and shall decrement
 # the link count of the file referenced by the link.
-unlink = EmulatedSyscall(x86=10, x64=87)
+unlink = EmulatedSyscall(x86=10, x64=87, ppc64=10)
 
 #  int execve(const char *filename, char *const argv[], char *const envp[]);
 #
 # execve() executes the program pointed to by filename.
-execve = IrregularEmulatedSyscall(x86=11, x64=59, generic=221)
+execve = IrregularEmulatedSyscall(x86=11, x64=59, generic=221, ppc64=11)
 
 #  int chdir(const char *path);
 #
 # chdir() changes the current working directory of the calling
 # process to the directory specified in path.
-chdir = EmulatedSyscall(x86=12, x64=80, generic=49)
+chdir = EmulatedSyscall(x86=12, x64=80, generic=49, ppc64=12)
 
 #  time_t time(time_t *t);
 #
 # time() returns the time since the Epoch (00:00:00 UTC, January 1,
 # 1970), measured in seconds. If t is non-NULL, the return value is
 # also stored in the memory pointed to by t.
-time = EmulatedSyscall(x86=13, x64=201, arg1="typename Arch::time_t")
+time = EmulatedSyscall(x86=13, x64=201, arg1="typename Arch::time_t", ppc64=13)
 
-mknod = EmulatedSyscall(x86=14, x64=133)
+mknod = EmulatedSyscall(x86=14, x64=133, ppc64=14)
 
 #  int chmod(const char *path, mode_t mode)
 #
 # The mode of the file given by path or referenced by fildes is
 # changed.
-chmod = EmulatedSyscall(x86=15, x64=90)
-lchown = EmulatedSyscall(x86=16, x64=94)
+chmod = EmulatedSyscall(x86=15, x64=90, ppc64=15)
+lchown = EmulatedSyscall(x86=16, x64=94, ppc64=16)
 _break = InvalidSyscall(x86=17)
-oldstat = UnsupportedSyscall(x86=18)
+oldstat = UnsupportedSyscall(x86=18, ppc64=18)
 
 #  off_t lseek(int fd, off_t offset, int whence)
 #
 # The lseek() function repositions the offset of the open file
 # associated with the file descriptor fd to the argument offset
 # according to the directive whence as follows:
-lseek = EmulatedSyscall(x86=19, x64=8, generic=62)
+lseek = EmulatedSyscall(x86=19, x64=8, generic=62, ppc64=19)
 
 #  pid_t getpid(void);
 #
 # getpid() returns the process ID of the calling process.  (This is
 # often used by routines that generate unique temporary
 # filenames.)
-getpid = EmulatedSyscall(x86=20, x64=39, generic=172)
+getpid = EmulatedSyscall(x86=20, x64=39, generic=172, ppc64=20)
 
-mount = EmulatedSyscall(x86=21, x64=165, generic=40)
-umount = EmulatedSyscall(x86=22)
-setuid = EmulatedSyscall(x86=23, x64=105, generic=146)
-getuid = EmulatedSyscall(x86=24, x64=102, generic=174)
-stime = UnsupportedSyscall(x86=25)
+mount = EmulatedSyscall(x86=21, x64=165, generic=40, ppc64=21)
+umount = EmulatedSyscall(x86=22, ppc64=22)
+setuid = EmulatedSyscall(x86=23, x64=105, generic=146, ppc64=23)
+getuid = EmulatedSyscall(x86=24, x64=102, generic=174, ppc64=24)
+stime = UnsupportedSyscall(x86=25, ppc64=25)
 
 #  long ptrace(enum __ptrace_request request, pid_t pid,
 #              void *addr, void *data);
@@ -221,21 +237,21 @@ stime = UnsupportedSyscall(x86=25)
 # (the "tracee"), and examine and change the tracee's memory and
 # registers.  It is primarily used to implement breakpoint debugging
 # and system call tracing.
-ptrace = IrregularEmulatedSyscall(x86=26, x64=101, generic=117)
+ptrace = IrregularEmulatedSyscall(x86=26, x64=101, generic=117, ppc64=26)
 
 #  unsigned int alarm(unsigned int seconds)
 #
 # The alarm() system call schedules an alarm. The process will get a
 # SIGALRM after the requested amount of seconds.
-alarm = EmulatedSyscall(x86=27, x64=37)
-oldfstat = UnsupportedSyscall(x86=28)
+alarm = EmulatedSyscall(x86=27, x64=37, ppc64=27)
+oldfstat = UnsupportedSyscall(x86=28, ppc64=28)
 
 #  int pause(void);
 #
 # pause() causes the calling process (or thread) to sleep until a
 # signal is delivered that either terminates the process or causes
 # the invocation of a signal-catching function.
-pause = IrregularEmulatedSyscall(x86=29, x64=34)
+pause = IrregularEmulatedSyscall(x86=29, x64=34, ppc64=29)
 
 #  int utime(const char *filename, const struct utimbuf *times)
 #
@@ -252,47 +268,47 @@ pause = IrregularEmulatedSyscall(x86=29, x64=34)
 # for the file.
 #
 # FIXME: is mod_time set by the kernel?
-utime = EmulatedSyscall(x86=30, x64=132)
+utime = EmulatedSyscall(x86=30, x64=132, ppc64=30)
 
-stty = InvalidSyscall(x86=31)
-gtty = InvalidSyscall(x86=32)
+stty = InvalidSyscall(x86=31, ppc64=31)
+gtty = InvalidSyscall(x86=32, ppc64=32)
 
 #  int access(const char *pathname, int mode);
 #
 # access() checks whether the calling process can access the file
 # pathname.  If pathname is a symbolic link, it is dereferenced.
-access = EmulatedSyscall(x86=33, x64=21)
+access = EmulatedSyscall(x86=33, x64=21, ppc64=33)
 
-nice = UnsupportedSyscall(x86=34)
-ftime = InvalidSyscall(x86=35)
-sync = IrregularEmulatedSyscall(x86=36, x64=162, generic=81)
+nice = UnsupportedSyscall(x86=34, ppc64=34)
+ftime = InvalidSyscall(x86=35, ppc64=35)
+sync = IrregularEmulatedSyscall(x86=36, x64=162, generic=81, ppc64=36)
 
 #  int kill(pid_t pid, int sig)
 #
 # The kill() system call can be used to send any signal to any
 # process group or process.
-kill = EmulatedSyscall(x86=37, x64=62, generic=129)
+kill = EmulatedSyscall(x86=37, x64=62, generic=129, ppc64=37)
 
 #  int rename(const char *oldpath, const char *newpath)
 #
 # rename() renames a file, moving it between directories if required.
-rename = EmulatedSyscall(x86=38, x64=82)
+rename = EmulatedSyscall(x86=38, x64=82, ppc64=38)
 
 #  int mkdir(const char *pathname, mode_t mode);
 #
 # mkdir() attempts to create a directory named pathname.
-mkdir = EmulatedSyscall(x86=39, x64=83)
+mkdir = EmulatedSyscall(x86=39, x64=83, ppc64=39)
 
 #  int rmdir(const char *pathname)
 #
 # rmdir() deletes a directory, which must be empty.
-rmdir = EmulatedSyscall(x86=40, x64=84)
+rmdir = EmulatedSyscall(x86=40, x64=84, ppc64=40)
 
 #  int dup(int oldfd)
 #
 # dup() uses the lowest-numbered unused descriptor for the new
 # descriptor.
-dup = EmulatedSyscall(x86=41, x64=32, generic=23)
+dup = EmulatedSyscall(x86=41, x64=32, generic=23, ppc64=41)
 
 #  int pipe(int pipefd[2]);
 #
@@ -303,15 +319,17 @@ dup = EmulatedSyscall(x86=41, x64=32, generic=23)
 # the write end of the pipe.  Data written to the write end of the
 # pipe is buffered by the kernel until it is read from the read end
 # of the pipe.  For further details, see pipe(7).
-pipe = EmulatedSyscall(x86=42, x64=22, arg1="int[2]")
+pipe = EmulatedSyscall(x86=42, x64=22, arg1="int[2]", ppc64=42)
 
 #  clock_t times(struct tms *buf)
 #
 # times() stores the current process times in the struct tms that buf
 #  points to.  The struct tms is as defined in <sys/times.h>:
-times = EmulatedSyscall(x86=43, x64=100, generic=153, arg1="typename Arch::tms")
+times = EmulatedSyscall(
+    x86=43, x64=100, generic=153, arg1="typename Arch::tms", ppc64=43
+)
 
-prof = InvalidSyscall(x86=44)
+prof = InvalidSyscall(x86=44, ppc64=44)
 
 #  int brk(void *addr)
 #
@@ -326,7 +344,7 @@ prof = InvalidSyscall(x86=44)
 # addr, when that value is reasonable, the system has enough memory,
 # and the process does not exceed its maximum data size (see
 # setrlimit(2)).
-brk = IrregularEmulatedSyscall(x86=45, x64=12, generic=214)
+brk = IrregularEmulatedSyscall(x86=45, x64=12, generic=214, ppc64=45)
 
 #  int setgid(gid_t gid)
 #
@@ -342,15 +360,15 @@ brk = IrregularEmulatedSyscall(x86=45, x64=12, generic=214)
 #
 # setgid will return 0 on success, or if the process already runs
 # under the given gid.
-setgid = EmulatedSyscall(x86=46, x64=106, generic=144)
+setgid = EmulatedSyscall(x86=46, x64=106, generic=144, ppc64=46)
 
-getgid = EmulatedSyscall(x86=47, x64=104, generic=176)
-signal = UnsupportedSyscall(x86=48)
-geteuid = EmulatedSyscall(x86=49, x64=107, generic=175)
-getegid = EmulatedSyscall(x86=50, x64=108, generic=177)
-acct = EmulatedSyscall(x86=51, x64=163, generic=89)
-umount2 = EmulatedSyscall(x86=52, x64=166, generic=39)
-lock = InvalidSyscall(x86=53)
+getgid = EmulatedSyscall(x86=47, x64=104, generic=176, ppc64=47)
+signal = UnsupportedSyscall(x86=48, ppc64=48)
+geteuid = EmulatedSyscall(x86=49, x64=107, generic=175, ppc64=49)
+getegid = EmulatedSyscall(x86=50, x64=108, generic=177, ppc64=50)
+acct = EmulatedSyscall(x86=51, x64=163, generic=89, ppc64=51)
+umount2 = EmulatedSyscall(x86=52, x64=166, generic=39, ppc64=52)
+lock = InvalidSyscall(x86=53, ppc64=53)
 
 #  int ioctl(int d, int request, ...)
 #
@@ -359,10 +377,10 @@ lock = InvalidSyscall(x86=53)
 # character special files (e.g., terminals) may be controlled with
 # ioctl() requests.  The argument d must be an open file descriptor.
 #
-ioctl = IrregularEmulatedSyscall(x86=54, x64=16, generic=29)
+ioctl = IrregularEmulatedSyscall(x86=54, x64=16, generic=29, ppc64=54)
 
-fcntl = IrregularEmulatedSyscall(x86=55, x64=72, generic=25)
-mpx = InvalidSyscall(x86=56)
+fcntl = IrregularEmulatedSyscall(x86=55, x64=72, generic=25, ppc64=55)
+mpx = InvalidSyscall(x86=56, ppc64=56)
 
 #  int setpgid(pid_t pid, pid_t pgid);
 #
@@ -376,46 +394,46 @@ mpx = InvalidSyscall(x86=56)
 # case, the pgid specifies an existing process group to be joined and
 # the session ID of that group must match the session ID of the
 # joining process.
-setpgid = EmulatedSyscall(x86=57, x64=109, generic=154)
+setpgid = EmulatedSyscall(x86=57, x64=109, generic=154, ppc64=57)
 
-ulimit = InvalidSyscall(x86=58)
-oldolduname = UnsupportedSyscall(x86=59)
+ulimit = InvalidSyscall(x86=58, ppc64=58)
+oldolduname = UnsupportedSyscall(x86=59, ppc64=59)
 
 #  mode_t umask(mode_t mask);
 #
 # umask() sets the calling process's file mode creation mask (umask)
 # to mask & 0777 (i.e., only the file permission bits of mask are
 # used), and returns the previous value of the mask.
-umask = EmulatedSyscall(x86=60, x64=95, generic=166)
+umask = EmulatedSyscall(x86=60, x64=95, generic=166, ppc64=60)
 
-chroot = EmulatedSyscall(x86=61, x64=161, generic=51)
-ustat = UnsupportedSyscall(x86=62, x64=136)
+chroot = EmulatedSyscall(x86=61, x64=161, generic=51, ppc64=61)
+ustat = UnsupportedSyscall(x86=62, x64=136, ppc64=62)
 
 #  int dup2(int oldfd, int newfd)
 #
 # dup2() makes newfd be the copy of oldfd, closing newfd first if
 #  necessary, but note the following..
-dup2 = IrregularEmulatedSyscall(x86=63, x64=33)
+dup2 = IrregularEmulatedSyscall(x86=63, x64=33, ppc64=63)
 
 #  pid_t getppid(void);
 #
 # getppid() returns the process ID of the parent of the calling
 # process.
-getppid = EmulatedSyscall(x86=64, x64=110, generic=173)
+getppid = EmulatedSyscall(x86=64, x64=110, generic=173, ppc64=64)
 
 #  pid_t getpgrp(void)
 #
 # The POSIX.1 getpgrp() always returns the PGID of the caller.
-getpgrp = EmulatedSyscall(x86=65, x64=111)
+getpgrp = EmulatedSyscall(x86=65, x64=111, ppc64=65)
 
 #  pid_t setsid(void)
 #
 # setsid() is used to start a new session and set the new process
 # group ID.
-setsid = EmulatedSyscall(x86=66, x64=112, generic=157)
+setsid = EmulatedSyscall(x86=66, x64=112, generic=157, ppc64=66)
 
 #  int sigaction(int signum, const struct sigaction *act, struct sigaction
-#*oldact);
+# *oldact);
 #
 # The sigaction() system call is used to change the action taken by a
 # process on receipt of a specific signal.  (See signal(7) for an
@@ -427,15 +445,15 @@ setsid = EmulatedSyscall(x86=66, x64=112, generic=157)
 # If act is non-NULL, the new action for signal signum is installed
 # from act.  If oldact is non-NULL, the previous action is saved in
 # oldact.
-sigaction = IrregularEmulatedSyscall(x86=67)
+sigaction = IrregularEmulatedSyscall(x86=67, ppc64=67)
 
-sgetmask = UnsupportedSyscall(x86=68)
-ssetmask = UnsupportedSyscall(x86=69)
-setreuid = EmulatedSyscall(x86=70, x64=113, generic=145)
-setregid = EmulatedSyscall(x86=71, x64=114, generic=143)
-sigsuspend = IrregularEmulatedSyscall(x86=72)
-sigpending = UnsupportedSyscall(x86=73)
-sethostname = EmulatedSyscall(x86=74, x64=170, generic=161)
+sgetmask = UnsupportedSyscall(x86=68, ppc64=68)
+ssetmask = UnsupportedSyscall(x86=69, ppc64=69)
+setreuid = EmulatedSyscall(x86=70, x64=113, generic=145, ppc64=70)
+setregid = EmulatedSyscall(x86=71, x64=114, generic=143, ppc64=71)
+sigsuspend = IrregularEmulatedSyscall(x86=72, ppc64=72)
+sigpending = UnsupportedSyscall(x86=73, ppc64=73)
+sethostname = EmulatedSyscall(x86=74, x64=170, generic=161, ppc64=74)
 
 #  int setrlimit(int resource, const struct rlimit *rlim)
 #
@@ -447,35 +465,46 @@ sethostname = EmulatedSyscall(x86=74, x64=170, generic=161)
 # NOTE: This syscall is emulated so the limit does not apply during
 # replay. Any signals triggered due to exceeded limits are emulated
 # by other means.
-setrlimit = EmulatedSyscall(x86=75, x64=160, generic=164)
+setrlimit = EmulatedSyscall(x86=75, x64=160, generic=164, ppc64=75)
 
-getrlimit = EmulatedSyscall(x86=76, x64=97, generic=163, arg2="typename Arch::rlimit")
+getrlimit = EmulatedSyscall(
+    x86=76, x64=97, generic=163, arg2="typename Arch::rlimit", ppc64=76
+)
 
 #  int getrusage(int who, struct rusage *usage)
 #
 # getrusage() returns resource usage measures for who, which can be
 # one of the following..
-getrusage = EmulatedSyscall(x86=77, x64=98, generic=165, arg2="typename Arch::rusage")
+getrusage = EmulatedSyscall(
+    x86=77, x64=98, generic=165, arg2="typename Arch::rusage", ppc64=77
+)
 
 #  int gettimeofday(struct timeval *tv, struct timezone *tz);
 #
 # The functions gettimeofday() and settimeofday() can get and set the
 # time as well as a timezone.  The tv argument is a struct timeval
 # (as specified in <sys/time.h>):
-gettimeofday = EmulatedSyscall(x86=78, x64=96, generic=169, arg1="typename Arch::timeval", arg2="typename Arch::timezone")
+gettimeofday = EmulatedSyscall(
+    x86=78,
+    x64=96,
+    generic=169,
+    arg1="typename Arch::timeval",
+    arg2="typename Arch::timezone",
+    ppc64=78,
+)
 
-settimeofday = UnsupportedSyscall(x86=79, x64=164, generic=170)
-getgroups = IrregularEmulatedSyscall(x86=80, x64=115, generic=158)
-setgroups = EmulatedSyscall(x86=81, x64=116, generic=159)
-select = IrregularEmulatedSyscall(x86=82, x64=23)
+settimeofday = UnsupportedSyscall(x86=79, x64=164, generic=170, ppc64=79)
+getgroups = IrregularEmulatedSyscall(x86=80, x64=115, generic=158, ppc64=80)
+setgroups = EmulatedSyscall(x86=81, x64=116, generic=159, ppc64=81)
+select = IrregularEmulatedSyscall(x86=82, x64=23, ppc64=82)
 
 #  int symlink(const char *oldpath, const char *newpath)
 #
 # symlink() creates a symbolic link named newpath which contains the
 # string oldpath.
-symlink = EmulatedSyscall(x86=83, x64=88)
+symlink = EmulatedSyscall(x86=83, x64=88, ppc64=83)
 
-oldlstat = UnsupportedSyscall(x86=84)
+oldlstat = UnsupportedSyscall(x86=84, ppc64=84)
 
 #  ssize_t readlink(const char *path, char *buf, size_t bufsiz);
 #
@@ -484,22 +513,22 @@ oldlstat = UnsupportedSyscall(x86=84)
 # null byte to buf.  It will truncate the contents (to a length of
 # bufsiz characters), in case the buffer is too small to hold all of
 # the contents.
-readlink = IrregularEmulatedSyscall(x86=85, x64=89)
+readlink = IrregularEmulatedSyscall(x86=85, x64=89, ppc64=85)
 
-uselib = UnsupportedSyscall(x86=86, x64=134)
-swapon = UnsupportedSyscall(x86=87, x64=167, generic=224)
-reboot = UnsupportedSyscall(x86=88, x64=169, generic=142)
-readdir = UnsupportedSyscall(x86=89)
+uselib = UnsupportedSyscall(x86=86, x64=134, ppc64=86)
+swapon = UnsupportedSyscall(x86=87, x64=167, generic=224, ppc64=87)
+reboot = UnsupportedSyscall(x86=88, x64=169, generic=142, ppc64=88)
+readdir = UnsupportedSyscall(x86=89, ppc64=89)
 
 #  void *mmap2(void *addr, size_t length, int prot,int flags, int fd, off_t
-#pgoffset);
+# pgoffset);
 #
 # The mmap2() system call operates in exactly the same way as
 # mmap(2), except that the final argument specifies the offset into
 # the file in 4096-byte units (instead of bytes, as is done by
 # mmap(2)).  This enables applications that use a 32-bit off_t to map
 # large files (up to 2^44 bytes).
-mmap = IrregularEmulatedSyscall(x86=90, x64=9, generic=222)
+mmap = IrregularEmulatedSyscall(x86=90, x64=9, generic=222, ppc64=90)
 
 #  int munmap(void *addr, size_t length)
 #
@@ -508,7 +537,7 @@ mmap = IrregularEmulatedSyscall(x86=90, x64=9, generic=222)
 # the range to generate invalid memory references.  The region is
 # also automatically unmapped when the process is terminated.  On the
 # other hand, closing the file descriptor does not unmap the region.
-munmap = IrregularEmulatedSyscall(x86=91, x64=11, generic=215)
+munmap = IrregularEmulatedSyscall(x86=91, x64=11, generic=215, ppc64=91)
 
 #  int truncate(const char *path, off_t length);
 #  int ftruncate(int fd, off_t length)
@@ -516,31 +545,31 @@ munmap = IrregularEmulatedSyscall(x86=91, x64=11, generic=215)
 # The truncate() and ftruncate() functions cause the regular file
 # named by path or referenced by fd to be truncated to a size of
 # precisely length bytes.
-truncate = EmulatedSyscall(x86=92, x64=76, generic=45)
-ftruncate = EmulatedSyscall(x86=93, x64=77, generic=46)
+truncate = EmulatedSyscall(x86=92, x64=76, generic=45, ppc64=92)
+ftruncate = EmulatedSyscall(x86=93, x64=77, generic=46, ppc64=93)
 
 #  int fchmod(int fd, mode_t mode);
 #
 # fchmod() changes the permissions of the file referred to by the
 # open file descriptor fd
-fchmod = EmulatedSyscall(x86=94, x64=91, generic=52)
+fchmod = EmulatedSyscall(x86=94, x64=91, generic=52, ppc64=94)
 
-fchown = EmulatedSyscall(x86=95, x64=93, generic=55)
+fchown = EmulatedSyscall(x86=95, x64=93, generic=55, ppc64=95)
 
 #  int getpriority(int which, int who);
 #
 # The scheduling priority of the process, process group, or user, as
 # indicated by which and who is obtained with the getpriority() call.
-getpriority = EmulatedSyscall(x86=96, x64=140, generic=141)
+getpriority = EmulatedSyscall(x86=96, x64=140, generic=141, ppc64=96)
 
 #  int setpriority(int which, int who, int prio);
 #
 # The scheduling priority of the process, process group, or user, as
 # indicated by which and who is obtained with the getpriority() call
 # and set with the setpriority() call.
-setpriority = IrregularEmulatedSyscall(x86=97, x64=141, generic=140)
+setpriority = IrregularEmulatedSyscall(x86=97, x64=141, generic=140, ppc64=97)
 
-profil = InvalidSyscall(x86=98)
+profil = InvalidSyscall(x86=98, ppc64=98)
 
 #  int statfs(const char *path, struct statfs *buf)
 #
@@ -548,7 +577,9 @@ profil = InvalidSyscall(x86=98)
 # system.  path is the pathname of any file within the mounted file
 # system.  buf is a pointer to a statfs structure defined
 # approximately as follows:
-statfs = EmulatedSyscall(x86=99, x64=137, generic=43, arg2="struct Arch::statfs_t")
+statfs = EmulatedSyscall(
+    x86=99, x64=137, generic=43, arg2="struct Arch::statfs_t", ppc64=99
+)
 
 #  int fstatfs(int fd, struct statfs *buf)
 #
@@ -556,9 +587,11 @@ statfs = EmulatedSyscall(x86=99, x64=137, generic=43, arg2="struct Arch::statfs_
 # system.  path is the pathname of any file within the
 # get_time(GET_TID(thread_id));mounted file system.  buf is a pointer
 # to a statfs structure defined approximately as follows:
-fstatfs = EmulatedSyscall(x86=100, x64=138, generic=44, arg2="struct Arch::statfs_t")
+fstatfs = EmulatedSyscall(
+    x86=100, x64=138, generic=44, arg2="struct Arch::statfs_t", ppc64=100
+)
 
-ioperm = EmulatedSyscall(x86=101, x64=173)
+ioperm = EmulatedSyscall(x86=101, x64=173, ppc64=101)
 
 #  int socketcall(int call, unsigned long *args)
 #
@@ -566,25 +599,31 @@ ioperm = EmulatedSyscall(x86=101, x64=173)
 # calls.  call determines which socket function to invoke.  args
 # points to a block containing the actual arguments, which are passed
 # through to the appropriate call.
-socketcall = IrregularEmulatedSyscall(x86=102)
+socketcall = IrregularEmulatedSyscall(x86=102, ppc64=102)
 
-syslog = IrregularEmulatedSyscall(x86=103, x64=103, generic=116)
+syslog = IrregularEmulatedSyscall(x86=103, x64=103, generic=116, ppc64=103)
 
 #  int setitimer(int which, const struct itimerval *new_value, struct itimerval
-#*old_value);
+# *old_value);
 #
 # The function setitimer() sets the specified timer to the value in
 # new_value.  If old_value is non-NULL, the old value of the timer is
 # stored there.
-setitimer = EmulatedSyscall(x86=104, x64=38, generic=103, arg3="typename Arch::itimerval")
-getitimer = EmulatedSyscall(x86=105, x64=36, generic=102, arg2="typename Arch::itimerval")
-stat = EmulatedSyscall(x86=106, x64=4, arg2="struct Arch::stat_t")
-lstat = EmulatedSyscall(x86=107, x64=6, arg2="struct Arch::stat_t")
-fstat = EmulatedSyscall(x86=108, x64=5, generic=80, arg2="struct Arch::stat_t")
-olduname = UnsupportedSyscall(x86=109)
-iopl = EmulatedSyscall(x86=110, x64=172)
-vhangup = UnsupportedSyscall(x86=111, x64=153, generic=58)
-idle = UnsupportedSyscall(x86=112)
+setitimer = EmulatedSyscall(
+    x86=104, x64=38, generic=103, arg3="typename Arch::itimerval", ppc64=104
+)
+getitimer = EmulatedSyscall(
+    x86=105, x64=36, generic=102, arg2="typename Arch::itimerval", ppc64=105
+)
+stat = EmulatedSyscall(x86=106, x64=4, arg2="struct Arch::stat_t", ppc64=106)
+lstat = EmulatedSyscall(x86=107, x64=6, arg2="struct Arch::stat_t", ppc64=107)
+fstat = EmulatedSyscall(
+    x86=108, x64=5, generic=80, arg2="struct Arch::stat_t", ppc64=108
+)
+olduname = UnsupportedSyscall(x86=109, ppc64=109)
+iopl = EmulatedSyscall(x86=110, x64=172, ppc64=110)
+vhangup = UnsupportedSyscall(x86=111, x64=153, generic=58, ppc64=111)
+idle = UnsupportedSyscall(x86=112, ppc64=112)
 vm86old = UnsupportedSyscall(x86=113)
 
 #  pid_t wait4(pid_t pid, int *status, int options, struct rusage *rusage);
@@ -592,23 +631,25 @@ vm86old = UnsupportedSyscall(x86=113)
 # The wait3() and wait4() system calls are similar to waitpid(2), but
 # additionally return resource usage information about the child in
 # the structure pointed to by rusage.
-wait4 = IrregularEmulatedSyscall(x86=114, x64=61, generic=260)
+wait4 = IrregularEmulatedSyscall(x86=114, x64=61, generic=260, ppc64=114)
 
-swapoff = UnsupportedSyscall(x86=115, x64=168, generic=225)
+swapoff = UnsupportedSyscall(x86=115, x64=168, generic=225, ppc64=115)
 
 #  int sysinfo(struct sysinfo *info)
 #
 # sysinfo() provides a simple way of getting overall system
 # statistics.
-sysinfo = EmulatedSyscall(x86=116, x64=99, generic=179, arg1="struct Arch::sysinfo_t")
+sysinfo = EmulatedSyscall(
+    x86=116, x64=99, generic=179, arg1="struct Arch::sysinfo_t", ppc64=116
+)
 #  int ipc(unsigned int call, int first, int second, int third, void *ptr, long
-#fifth);
+# fifth);
 #
 # ipc() is a common kernel entry point for the System V IPC calls for
 # messages, semaphores, and shared memory.  call determines which IPC
 # function to invoke; the other arguments are passed through to the
 # appropriate call.
-ipc = IrregularEmulatedSyscall(x86=117)
+ipc = IrregularEmulatedSyscall(x86=117, ppc64=117)
 
 #  int fsync(int fd)
 #
@@ -618,17 +659,17 @@ ipc = IrregularEmulatedSyscall(x86=117)
 # device) where that file resides.  The call blocks until the device
 # reports that the transfer has completed.  It also flushes metadata
 # information associated with the file (see stat(2))
-fsync = IrregularEmulatedSyscall(x86=118, x64=74, generic=82)
+fsync = IrregularEmulatedSyscall(x86=118, x64=74, generic=82, ppc64=118)
 
 #  int sigreturn(unsigned long __unused)
 #
 # When the Linux kernel creates the stack frame for a signal handler,
 # a call to sigreturn() is inserted into the stack frame so that upon
 # return from the signal handler, sigreturn() will be called.
-sigreturn = IrregularEmulatedSyscall(x86=119)
+sigreturn = IrregularEmulatedSyscall(x86=119, ppc64=119)
 
 #  int clone(int (*fn)(void *), void *child_stack, int flags, void *arg, (pid_t
-#*ptid, struct user_desc *tls, pid_t *ctid));
+# *ptid, struct user_desc *tls, pid_t *ctid));
 #
 # clone() creates a new process, in a manner similar to fork(2).  It
 # is actually a library function layered ontrace top of the
@@ -640,24 +681,28 @@ sigreturn = IrregularEmulatedSyscall(x86=119)
 # following signature:
 #
 #  long sys_clone(unsigned long clone_flags, unsigned long newsp, void __user
-#*parent_tid, void __user *child_tid, struct pt_regs *regs)
-clone = IrregularEmulatedSyscall(x86=120, x64=56, generic=220)
+# *parent_tid, void __user *child_tid, struct pt_regs *regs)
+clone = IrregularEmulatedSyscall(x86=120, x64=56, generic=220, ppc64=120)
 
-setdomainname = EmulatedSyscall(x86=121, x64=171, generic=162)
+setdomainname = EmulatedSyscall(x86=121, x64=171, generic=162, ppc64=121)
 
 #  int uname(struct utsname *buf)
 #
 # uname() returns system information in the structure pointed to by
 # buf. The utsname struct is defined in <sys/utsname.h>:
-uname = EmulatedSyscall(x86=122, x64=63, generic=160, arg1="typename Arch::utsname")
+uname = EmulatedSyscall(
+    x86=122, x64=63, generic=160, arg1="typename Arch::utsname", ppc64=122
+)
 
-modify_ldt = IrregularEmulatedSyscall(x86=123, x64=154)
+modify_ldt = IrregularEmulatedSyscall(x86=123, x64=154, ppc64=123)
 
 #  int adjtimex(struct timex *buf);
 #
 # adjtimex() takes a pointer to a timex structure, reads it, and returns
 # the same structure updated with the current kernel values.
-adjtimex = EmulatedSyscall(x86=124, x64=159, generic=171, arg1="typename Arch::timex")
+adjtimex = EmulatedSyscall(
+    x86=124, x64=159, generic=171, arg1="typename Arch::timex", ppc64=124
+)
 
 #  int mprotect(const void *addr, size_t len, int prot)
 #
@@ -668,7 +713,7 @@ adjtimex = EmulatedSyscall(x86=124, x64=159, generic=171, arg1="typename Arch::t
 # If the calling process tries to access memory in a manner that
 # violates the protection, then the kernel generates a SIGSEGV signal
 # for the process.
-mprotect = IrregularEmulatedSyscall(x86=125, x64=10, generic=226)
+mprotect = IrregularEmulatedSyscall(x86=125, x64=10, generic=226, ppc64=125)
 
 #  int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
 #
@@ -676,12 +721,12 @@ mprotect = IrregularEmulatedSyscall(x86=125, x64=10, generic=226)
 # calling thread.  The signal mask is the set of signals whose
 # delivery is currently blocked for the caller (see also signal(7)
 # for more details).
-sigprocmask = IrregularEmulatedSyscall(x86=126)
+sigprocmask = IrregularEmulatedSyscall(x86=126, ppc64=126)
 
-create_module = UnsupportedSyscall(x86=127, x64=174)
-init_module = UnsupportedSyscall(x86=128, x64=175, generic=105)
-delete_module = UnsupportedSyscall(x86=129, x64=176, generic=106)
-get_kernel_syms = InvalidSyscall(x86=130, x64=177)
+create_module = UnsupportedSyscall(x86=127, x64=174, ppc64=127)
+init_module = UnsupportedSyscall(x86=128, x64=175, generic=105, ppc64=128)
+delete_module = UnsupportedSyscall(x86=129, x64=176, generic=106, ppc64=129)
+get_kernel_syms = InvalidSyscall(x86=130, x64=177, ppc64=130)
 
 #  int quotactl(int cmd, const char *special, int id, caddr_t addr);
 #
@@ -691,30 +736,30 @@ get_kernel_syms = InvalidSyscall(x86=130, x64=177)
 # QCMD(subcmd, type) macro.  The type value is either USRQUOTA, for
 # user quotas, or GRPQUOTA, for group quotas.  The subcmd value is
 # described below.
-quotactl = IrregularEmulatedSyscall(x86=131, x64=179, generic=60)
+quotactl = IrregularEmulatedSyscall(x86=131, x64=179, generic=60, ppc64=131)
 
 #  pid_t getpgid(pid_t pid);
 #
 # getpgid() returns the PGID of the process specified by pid.  If pid
 # is zero, getpgid() the process ID of the calling process is
 # used.int getrusage(int who, struct rusage *usage);
-getpgid = EmulatedSyscall(x86=132, x64=121, generic=155)
+getpgid = EmulatedSyscall(x86=132, x64=121, generic=155, ppc64=132)
 
 #  int fchdir(int fd);
 #
 # fchdir() is identical to chdir(); the only difference is that the
 # directory is given as an open file descriptor.
-fchdir = EmulatedSyscall(x86=133, x64=81, generic=50)
+fchdir = EmulatedSyscall(x86=133, x64=81, generic=50, ppc64=133)
 
-bdflush = UnsupportedSyscall(x86=134)
-sysfs = IrregularEmulatedSyscall(x86=135, x64=139)
-personality = IrregularEmulatedSyscall(x86=136, x64=135, generic=92)
-afs_syscall = InvalidSyscall(x86=137, x64=183)
-setfsuid = EmulatedSyscall(x86=138, x64=122, generic=151)
-setfsgid = EmulatedSyscall(x86=139, x64=123, generic=152)
+bdflush = UnsupportedSyscall(x86=134, ppc64=134)
+sysfs = IrregularEmulatedSyscall(x86=135, x64=139, ppc64=135)
+personality = IrregularEmulatedSyscall(x86=136, x64=135, generic=92, ppc64=136)
+afs_syscall = InvalidSyscall(x86=137, x64=183, ppc64=137)
+setfsuid = EmulatedSyscall(x86=138, x64=122, generic=151, ppc64=138)
+setfsgid = EmulatedSyscall(x86=139, x64=123, generic=152, ppc64=139)
 
 #  int _llseek(unsigned int fd, unsigned long offset_high, unsigned long
-#offset_low, loff_t *result, unsigned int whence);
+# offset_low, loff_t *result, unsigned int whence);
 #
 # The _llseek() function repositions the offset of the open file
 # associated with the file descriptor fd to (offset_high<<32) |
@@ -722,19 +767,19 @@ setfsgid = EmulatedSyscall(x86=139, x64=123, generic=152)
 # position in the file, or the end of the file, depending on whether
 # whence is SEEK_SET, SEEK_CUR, or SEEK_END, respectively.  It
 # returns the resulting file position in the argument result.
-_llseek = EmulatedSyscall(x86=140, arg4="typename Arch::__kernel_loff_t")
+_llseek = EmulatedSyscall(x86=140, arg4="typename Arch::__kernel_loff_t", ppc64=140)
 
 #  int getdents(unsigned int fd, struct linux_dirent *dirp, unsigned int
-#count);
+# count);
 #
 # The system call getdents() reads several linux_dirent structures
 # from the directory referred to by the open file descriptor fd into
 # the buffer pointed to by dirp.  The argument count specifies the
 # size of that buffer.
-getdents = IrregularEmulatedSyscall(x86=141, x64=78)
+getdents = IrregularEmulatedSyscall(x86=141, x64=78, ppc64=141)
 
 #  int select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
-#struct timeval *timeout);
+# struct timeval *timeout);
 #
 # select() and pselect() allow a program to monitor multiple file
 # descriptors, waiting until one or more of the file descriptors
@@ -742,9 +787,9 @@ getdents = IrregularEmulatedSyscall(x86=141, x64=78)
 # possible).  A file descriptor is considered ready if it is possible
 # to perform the corresponding I/O operation (e.g., read(2)) without
 # blocking.
-_newselect = IrregularEmulatedSyscall(x86=142)
+_newselect = IrregularEmulatedSyscall(x86=142, ppc64=142)
 
-flock = EmulatedSyscall(x86=143, x64=73, generic=32)
+flock = EmulatedSyscall(x86=143, x64=73, generic=32, ppc64=143)
 
 #  int msync(void *addr, size_t length, int flags);
 #
@@ -754,28 +799,28 @@ flock = EmulatedSyscall(x86=143, x64=73, generic=32)
 # munmap(2) is called.  To be more precise, the part of the file that
 # corresponds to the memory area starting at addr and having length
 # length is updated.
-msync = IrregularEmulatedSyscall(x86=144, x64=26, generic=227)
+msync = IrregularEmulatedSyscall(x86=144, x64=26, generic=227, ppc64=144)
 
 #  ssize_t readv(int fd, const struct iovec *iov, int iovcnt);
 #
 # The readv() system call reads iovcnt buffers from the file associated
 # with the file descriptor fd into the buffers described by iov ("scatter
 # input").
-readv = IrregularEmulatedSyscall(x86=145, x64=19, generic=65)
+readv = IrregularEmulatedSyscall(x86=145, x64=19, generic=65, ppc64=145)
 
 #  ssize_t writev(int fd, const struct iovec *iov, int iovcnt)
 #
 # The writev() function writes iovcnt buffers of data described by
 # iov to the file associated with the file descriptor fd ("gather
 # output").
-writev = IrregularEmulatedSyscall(x86=146, x64=20, generic=66)
+writev = IrregularEmulatedSyscall(x86=146, x64=20, generic=66, ppc64=146)
 
 # pid_t getsid(pid_t pid);
 #
 # getsid(0) returns the session ID of the calling process.  getsid(p)
 # returns the session ID of the process with process ID p.  (The session
 # ID of a process is the process group ID of the session leader.)
-getsid = EmulatedSyscall(x86=147, x64=124, generic=156)
+getsid = EmulatedSyscall(x86=147, x64=124, generic=156, ppc64=147)
 
 #  int fdatasync(int fd)
 #
@@ -788,7 +833,7 @@ getsid = EmulatedSyscall(x86=147, x64=124, generic=156)
 # handled correctly.  On the other hand, a change to the file size
 # (st_size, as made by say ftruncate(2)), would require a metadata
 # flush
-fdatasync = IrregularEmulatedSyscall(x86=148, x64=75, generic=83)
+fdatasync = IrregularEmulatedSyscall(x86=148, x64=75, generic=83, ppc64=148)
 
 #  int _sysctl(struct __syscall_args* args);
 #
@@ -796,58 +841,60 @@ fdatasync = IrregularEmulatedSyscall(x86=148, x64=75, generic=83)
 # the hostname, or the maximum number of open files.
 #
 # Often not supported in modern kernels, so can return ENOSYS.
-_sysctl = IrregularEmulatedSyscall(x86=149, x64=156)
+_sysctl = IrregularEmulatedSyscall(x86=149, x64=156, ppc64=149)
 
-mlock = EmulatedSyscall(x86=150, x64=149, generic=228)
-munlock = EmulatedSyscall(x86=151, x64=150, generic=229)
-mlockall = EmulatedSyscall(x86=152, x64=151, generic=230)
-munlockall = EmulatedSyscall(x86=153, x64=152, generic=231)
-sched_setparam = EmulatedSyscall(x86=154, x64=142, generic=118)
+mlock = EmulatedSyscall(x86=150, x64=149, generic=228, ppc64=150)
+munlock = EmulatedSyscall(x86=151, x64=150, generic=229, ppc64=151)
+mlockall = EmulatedSyscall(x86=152, x64=151, generic=230, ppc64=152)
+munlockall = EmulatedSyscall(x86=153, x64=152, generic=231, ppc64=153)
+sched_setparam = EmulatedSyscall(x86=154, x64=142, generic=118, ppc64=154)
 
 #  int sched_getparam(pid_t pid, struct sched_param *param)
 #
 # sched_getparam() retrieves the scheduling parameters for the
 # process i dentified by pid.  If pid is zero, then the parameters of
 # the calling process are retrieved.
-sched_getparam = EmulatedSyscall(x86=155, x64=143, generic=121, arg2="typename Arch::sched_param")
+sched_getparam = EmulatedSyscall(
+    x86=155, x64=143, generic=121, arg2="typename Arch::sched_param", ppc64=155
+)
 
 #  int sched_setscheduler(pid_t pid, int policy, const struct sched_param
-#*param);
+# *param);
 #
 # sched_setscheduler() sets both the scheduling policy and the
 # associated parameters for the process whose ID is specified in pid.
 # If pid equals zero, the scheduling policy and parameters of the
 # calling process will be set.  The interpretation of the argument
 # param depends on the selected policy.
-sched_setscheduler = EmulatedSyscall(x86=156, x64=144, generic=119)
+sched_setscheduler = EmulatedSyscall(x86=156, x64=144, generic=119, ppc64=156)
 
 #  int sched_getscheduler(pid_t pid);
 #
 # sched_getscheduler() queries the scheduling policy currently
 # applied to the process identified by pid.  If pid equals zero, the
 # policy of the calling process will be retrieved.
-sched_getscheduler = EmulatedSyscall(x86=157, x64=145, generic=120)
+sched_getscheduler = EmulatedSyscall(x86=157, x64=145, generic=120, ppc64=157)
 
 #  int sched_yield(void)
 #
 # sched_yield() causes the calling thread to relinquish the CPU.  The
 # thread is moved to the end of the queue for its static priority and
 # a new thread gets to run.
-sched_yield = IrregularEmulatedSyscall(x86=158, x64=24, generic=124)
+sched_yield = IrregularEmulatedSyscall(x86=158, x64=24, generic=124, ppc64=158)
 
 #  int sched_get_priority_max(int policy)
 #
 # sched_get_priority_max() returns the maximum priority value that
 # can be used with the scheduling algorithm identified by policy.
-sched_get_priority_max = EmulatedSyscall(x86=159, x64=146, generic=125)
+sched_get_priority_max = EmulatedSyscall(x86=159, x64=146, generic=125, ppc64=159)
 
 #  int sched_get_priority_min(int policy)
 #
 # sched_get_priority_min() returns the minimum priority value that
 # can be used with the scheduling algorithm identified by policy.
-sched_get_priority_min = EmulatedSyscall(x86=160, x64=147, generic=126)
+sched_get_priority_min = EmulatedSyscall(x86=160, x64=147, generic=126, ppc64=160)
 
-sched_rr_get_interval = UnsupportedSyscall(x86=161, x64=148, generic=127)
+sched_rr_get_interval = UnsupportedSyscall(x86=161, x64=148, generic=127, ppc64=161)
 
 #  int nanosleep(const struct timespec *req, struct timespec *rem)
 #
@@ -857,25 +904,33 @@ sched_rr_get_interval = UnsupportedSyscall(x86=161, x64=148, generic=127)
 # the calling thread or that ter- minates the process.
 #
 # CHECKED: trace->recorded_regs.ecx != NULL
-nanosleep = IrregularEmulatedSyscall(x86=162, x64=35, generic=101)
+nanosleep = IrregularEmulatedSyscall(x86=162, x64=35, generic=101, ppc64=162)
 
 #  void *mremap(void *old_address, size_t old_size, size_t new_size, int flags,
-#... ( void *new_address ));
+# ... ( void *new_address ));
 #
 # mremap() expands (or shrinks) an existing memory mapping,
 # potentially moving it at the same time (controlled by the flags
 # argument and the available virtual address space).
-mremap = IrregularEmulatedSyscall(x86=163, x64=25, generic=216)
+mremap = IrregularEmulatedSyscall(x86=163, x64=25, generic=216, ppc64=163)
 
 #  int setresuid(uid_t ruid, uid_t euid, uid_t suid);
 #
 # setresuid() sets the real user ID, the effective user ID, and the
 # saved set-user-ID of the calling process.
-setresuid = EmulatedSyscall(x86=164, x64=117, generic=147)
+setresuid = EmulatedSyscall(x86=164, x64=117, generic=147, ppc64=164)
 
-getresuid = EmulatedSyscall(x86=165, x64=118, generic=148, arg1="typename Arch::legacy_uid_t", arg2="typename Arch::legacy_uid_t", arg3="typename Arch::legacy_uid_t")
-vm86 = UnsupportedSyscall(x86=166)
-query_module = UnsupportedSyscall(x86=167, x64=178)
+getresuid = EmulatedSyscall(
+    x86=165,
+    x64=118,
+    generic=148,
+    arg1="typename Arch::legacy_uid_t",
+    arg2="typename Arch::legacy_uid_t",
+    arg3="typename Arch::legacy_uid_t",
+    ppc64=165,
+)
+vm86 = UnsupportedSyscall(x86=166, ppc64=113)
+query_module = UnsupportedSyscall(x86=167, x64=178, ppc64=166)
 
 #  int poll(struct pollfd *fds, nfds_t nfds, int timeout)
 #  int ppoll(struct pollfd *fds, nfds_t nfds,
@@ -891,30 +946,38 @@ query_module = UnsupportedSyscall(x86=167, x64=178)
 # descriptor becomes ready or until a signal is caught.
 #
 # XXX is this irregular?  CHECKED: (trace->recorded_regs.eax > 0)
-poll = IrregularEmulatedSyscall(x86=168, x64=7)
+poll = IrregularEmulatedSyscall(x86=168, x64=7, ppc64=167)
 
-nfsservctl = UnsupportedSyscall(x86=169, x64=180, generic=42)
+nfsservctl = UnsupportedSyscall(x86=169, x64=180, generic=42, ppc64=168)
 
 #  int setresgid(gid_t rgid, gid_t egid, gid_t sgid);
 #
 # setresgid() sets the real GID, effective GID, and saved
 # set-group-ID of the calling process.
-setresgid = EmulatedSyscall(x86=170, x64=119, generic=149)
+setresgid = EmulatedSyscall(x86=170, x64=119, generic=149, ppc64=169)
 
-getresgid = EmulatedSyscall(x86=171, x64=120, generic=150, arg1="typename Arch::legacy_gid_t", arg2="typename Arch::legacy_gid_t", arg3="typename Arch::legacy_gid_t")
+getresgid = EmulatedSyscall(
+    x86=171,
+    x64=120,
+    generic=150,
+    arg1="typename Arch::legacy_gid_t",
+    arg2="typename Arch::legacy_gid_t",
+    arg3="typename Arch::legacy_gid_t",
+    ppc64=170,
+)
 
 #  int prctl(int option, unsigned long arg2, unsigned long arg3, unsigned long
-#arg4, unsigned long arg5);
+# arg4, unsigned long arg5);
 #
 # prctl() is called with a first argument describing what to do (with
 # values defined in <linux/prctl.h>), and further arguments with a
 # significance depending on the first one.
 #
-prctl = IrregularEmulatedSyscall(x86=172, x64=157, generic=167)
+prctl = IrregularEmulatedSyscall(x86=172, x64=157, generic=167, ppc64=171)
 
-rt_sigreturn = IrregularEmulatedSyscall(x86=173, x64=15, generic=139)
-rt_sigaction = IrregularEmulatedSyscall(x86=174, x64=13, generic=134)
-rt_sigprocmask = IrregularEmulatedSyscall(x86=175, x64=14, generic=135)
+rt_sigreturn = IrregularEmulatedSyscall(x86=173, x64=15, generic=139, ppc64=172)
+rt_sigaction = IrregularEmulatedSyscall(x86=174, x64=13, generic=134, ppc64=173)
+rt_sigprocmask = IrregularEmulatedSyscall(x86=175, x64=14, generic=135, ppc64=174)
 
 #  int sigpending(sigset_t *set);
 #
@@ -922,7 +985,7 @@ rt_sigprocmask = IrregularEmulatedSyscall(x86=175, x64=14, generic=135)
 # delivery to the calling thread (i.e., the signals which have been
 # raised while blocked).  The mask of pending signals is returned in
 # set.
-rt_sigpending = IrregularEmulatedSyscall(x86=176, x64=127, generic=136)
+rt_sigpending = IrregularEmulatedSyscall(x86=176, x64=127, generic=136, ppc64=175)
 
 #  int sigtimedwait(const sigset_t *set, siginfo_t *info,
 #                   const struct timespec *timeout);
@@ -936,7 +999,7 @@ rt_sigpending = IrregularEmulatedSyscall(x86=176, x64=127, generic=136)
 # except that it has an additional argument, timeout, which specifies
 # a minimum interval for which the thread is suspended waiting for a
 # signal.
-rt_sigtimedwait = IrregularEmulatedSyscall(x86=177, x64=128, generic=137)
+rt_sigtimedwait = IrregularEmulatedSyscall(x86=177, x64=128, generic=137, ppc64=176)
 
 #  int sigsuspend(const sigset_t *mask);
 #
@@ -944,16 +1007,16 @@ rt_sigtimedwait = IrregularEmulatedSyscall(x86=177, x64=128, generic=137)
 # process with the mask given by mask and then suspends the process
 # until delivery of a signal whose action is to invoke a signal
 # handler or to terminate a process.
-rt_sigsuspend = IrregularEmulatedSyscall(x86=179, x64=130, generic=133)
+rt_sigsuspend = IrregularEmulatedSyscall(x86=179, x64=130, generic=133, ppc64=178)
 
 #  ssize_t pread(int fd, void *buf, size_t count, off_t offset);
 #
 # pread, pwrite - read from or write to a file descriptor at a given
 # offset
-pread64 = IrregularEmulatedSyscall(x86=180, x64=17, generic=67)
-pwrite64 = EmulatedSyscall(x86=181, x64=18, generic=68)
+pread64 = IrregularEmulatedSyscall(x86=180, x64=17, generic=67, ppc64=179)
+pwrite64 = EmulatedSyscall(x86=181, x64=18, generic=68, ppc64=180)
 
-chown = EmulatedSyscall(x86=182, x64=92)
+chown = EmulatedSyscall(x86=182, x64=92, ppc64=181)
 
 #  char *getwd(char *buf);
 #
@@ -961,10 +1024,10 @@ chown = EmulatedSyscall(x86=182, x64=92)
 # absolute pathname that is the current working directory of the
 # calling process.  The pathname is returned as the function result
 # and via the argument buf, if present.
-getcwd = IrregularEmulatedSyscall(x86=183, x64=79, generic=17)
+getcwd = IrregularEmulatedSyscall(x86=183, x64=79, generic=17, ppc64=182)
 
-capget = IrregularEmulatedSyscall(x86=184, x64=125, generic=90)
-capset = EmulatedSyscall(x86=185, x64=126, generic=91)
+capget = IrregularEmulatedSyscall(x86=184, x64=125, generic=90, ppc64=183)
+capset = EmulatedSyscall(x86=185, x64=126, generic=91, ppc64=184)
 
 #  int sigaltstack(const stack_t *ss, stack_t *oss)
 #
@@ -973,12 +1036,14 @@ capset = EmulatedSyscall(x86=185, x64=126, generic=91)
 # stack.  An alternate signal stack is used during the execution of a
 # signal handler if the establishment of that handler (see
 # sigaction(2)) requested it.
-sigaltstack = EmulatedSyscall(x86=186, x64=131, generic=132, arg2="typename Arch::stack_t")
+sigaltstack = EmulatedSyscall(
+    x86=186, x64=131, generic=132, arg2="typename Arch::stack_t", ppc64=185
+)
 
-sendfile = IrregularEmulatedSyscall(x86=187, x64=40, generic=71)
-getpmsg = InvalidSyscall(x86=188, x64=181)
-putpmsg = InvalidSyscall(x86=189, x64=182)
-vfork = IrregularEmulatedSyscall(x86=190, x64=58)
+sendfile = IrregularEmulatedSyscall(x86=187, x64=40, generic=71, ppc64=186)
+getpmsg = InvalidSyscall(x86=188, x64=181, ppc64=187)
+putpmsg = InvalidSyscall(x86=189, x64=182, ppc64=188)
+vfork = IrregularEmulatedSyscall(x86=190, x64=58, ppc64=189)
 
 #  int getrlimit(int resource, struct rlimit *rlim)
 #
@@ -986,7 +1051,7 @@ vfork = IrregularEmulatedSyscall(x86=190, x64=58)
 # respectively.  Each resource has an associated soft and hard limit,
 # as defined by the rlimit structure (the rlim argument to both
 # getrlimit() and setrlimit()):
-ugetrlimit = EmulatedSyscall(x86=191, arg2="typename Arch::rlimit")
+ugetrlimit = EmulatedSyscall(x86=191, arg2="typename Arch::rlimit", ppc64=190)
 
 mmap2 = IrregularEmulatedSyscall(x86=192)
 
@@ -1072,7 +1137,12 @@ setresuid32 = EmulatedSyscall(x86=208)
 # set- user-ID of the calling process, in the arguments ruid, euid,
 # and suid, respectively.  getresgid() performs the analogous task
 # for the process's group IDs.
-getresuid32 = EmulatedSyscall(x86=209, arg1="typename Arch::uid_t", arg2="typename Arch::uid_t", arg3="typename Arch::uid_t")
+getresuid32 = EmulatedSyscall(
+    x86=209,
+    arg1="typename Arch::uid_t",
+    arg2="typename Arch::uid_t",
+    arg3="typename Arch::uid_t",
+)
 
 #  int setresgid32(gid_t rgid, gid_t egid, gid_t sgid);
 #
@@ -1088,15 +1158,20 @@ setresgid32 = EmulatedSyscall(x86=210)
 # for the process's group IDs.  @return: On success, zero is
 # returned.  On error, -1 is returned, and errno is set
 # appropriately.
-getresgid32 = EmulatedSyscall(x86=211, arg1="typename Arch::gid_t", arg2="typename Arch::gid_t", arg3="typename Arch::gid_t")
+getresgid32 = EmulatedSyscall(
+    x86=211,
+    arg1="typename Arch::gid_t",
+    arg2="typename Arch::gid_t",
+    arg3="typename Arch::gid_t",
+)
 
 chown32 = EmulatedSyscall(x86=212)
 setuid32 = EmulatedSyscall(x86=213)
 setgid32 = EmulatedSyscall(x86=214)
 setfsuid32 = EmulatedSyscall(x86=215)
 setfsgid32 = EmulatedSyscall(x86=216)
-pivot_root = EmulatedSyscall(x86=217, x64=155, generic=41)
-mincore = IrregularEmulatedSyscall(x86=218, x64=27, generic=232)
+pivot_root = EmulatedSyscall(x86=217, x64=155, generic=41, ppc64=203)
+mincore = IrregularEmulatedSyscall(x86=218, x64=27, generic=232, ppc64=206)
 
 #  int madvise(void *addr, size_t length, int advice);
 #
@@ -1108,9 +1183,9 @@ mincore = IrregularEmulatedSyscall(x86=218, x64=27, generic=232)
 # techniques.
 # The man page says "This call does not influence the semantics of the
 # application (except in the case of MADV_DONTNEED)", but that is a lie.
-madvise = IrregularEmulatedSyscall(x86=219, x64=28, generic=233)
+madvise = IrregularEmulatedSyscall(x86=219, x64=28, generic=233, ppc64=205)
 
-getdents64 = IrregularEmulatedSyscall(x86=220, x64=217, generic=61)
+getdents64 = IrregularEmulatedSyscall(x86=220, x64=217, generic=61, ppc64=202)
 
 #  int fcntl(int fd, int cmd, ... ( arg ));
 #
@@ -1126,7 +1201,7 @@ fcntl64 = IrregularEmulatedSyscall(x86=221)
 #  pid_t gettid(void);
 #
 # gettid() returns the caller's thread ID (TID).
-gettid = EmulatedSyscall(x86=224, x64=186, generic=178)
+gettid = EmulatedSyscall(x86=224, x64=186, generic=178, ppc64=207)
 
 #  ssize_t readahead(int fd, off_t offset, size_t count);
 #
@@ -1141,11 +1216,11 @@ gettid = EmulatedSyscall(x86=224, x64=186, generic=178)
 # readahead() does not read beyond the end of the file.  readahead()
 # blocks until the specified data has been read.  The current file
 # offset of the open file referred to by fd is left unchanged.
-readahead = EmulatedSyscall(x86=225, x64=187, generic=213)
+readahead = EmulatedSyscall(x86=225, x64=187, generic=213, ppc64=191)
 
-setxattr = EmulatedSyscall(x86=226, x64=188, generic=5)
-lsetxattr = EmulatedSyscall(x86=227, x64=189, generic=6)
-fsetxattr = EmulatedSyscall(x86=228, x64=190, generic=7)
+setxattr = EmulatedSyscall(x86=226, x64=188, generic=5, ppc64=209)
+lsetxattr = EmulatedSyscall(x86=227, x64=189, generic=6, ppc64=210)
+fsetxattr = EmulatedSyscall(x86=228, x64=190, generic=7, ppc64=211)
 
 #  ssize_t getxattr(const char *path, const char *name,
 #                   void *value, size_t size);
@@ -1157,20 +1232,20 @@ fsetxattr = EmulatedSyscall(x86=228, x64=190, generic=7)
 # getxattr() retrieves the value of the extended attribute identified
 # by name and associated with the given path in the file system. The
 # length of the attribute value is returned.
-getxattr = IrregularEmulatedSyscall(x86=229, x64=191, generic=8)
-lgetxattr = IrregularEmulatedSyscall(x86=230, x64=192, generic=9)
-fgetxattr = IrregularEmulatedSyscall(x86=231, x64=193, generic=10)
+getxattr = IrregularEmulatedSyscall(x86=229, x64=191, generic=8, ppc64=212)
+lgetxattr = IrregularEmulatedSyscall(x86=230, x64=192, generic=9, ppc64=213)
+fgetxattr = IrregularEmulatedSyscall(x86=231, x64=193, generic=10, ppc64=214)
 
-listxattr = IrregularEmulatedSyscall(x86=232, x64=194, generic=11)
-llistxattr = IrregularEmulatedSyscall(x86=233, x64=195, generic=12)
-flistxattr = IrregularEmulatedSyscall(x86=234, x64=196, generic=13)
-removexattr = EmulatedSyscall(x86=235, x64=197, generic=14)
-lremovexattr = EmulatedSyscall(x86=236, x64=198, generic=15)
-fremovexattr = EmulatedSyscall(x86=237, x64=199, generic=16)
-tkill = EmulatedSyscall(x86=238, x64=200, generic=130)
+listxattr = IrregularEmulatedSyscall(x86=232, x64=194, generic=11, ppc64=215)
+llistxattr = IrregularEmulatedSyscall(x86=233, x64=195, generic=12, ppc64=216)
+flistxattr = IrregularEmulatedSyscall(x86=234, x64=196, generic=13, ppc64=217)
+removexattr = EmulatedSyscall(x86=235, x64=197, generic=14, ppc64=218)
+lremovexattr = EmulatedSyscall(x86=236, x64=198, generic=15, ppc64=219)
+fremovexattr = EmulatedSyscall(x86=237, x64=199, generic=16, ppc64=220)
+tkill = EmulatedSyscall(x86=238, x64=200, generic=130, ppc64=208)
 
 # ssize_t sendfile64 (int __out_fd, int __in_fd, __off_t *__offset, size_t
-#__count);
+# __count);
 #
 # Send up to COUNT bytes from file associated with IN_FD starting at
 # *OFFSET to descriptor OUT_FD.  Set *OFFSET to the IN_FD's file position
@@ -1180,7 +1255,7 @@ tkill = EmulatedSyscall(x86=238, x64=200, generic=130)
 sendfile64 = IrregularEmulatedSyscall(x86=239)
 
 #  int futex(int *uaddr, int op, int val, const struct timespec *timeout, int
-#*uaddr2, int val3);
+# *uaddr2, int val3);
 #
 # The futex() system call provides a method for a program to wait for
 # a value at a given address to change, and a method to wake up
@@ -1190,7 +1265,7 @@ sendfile64 = IrregularEmulatedSyscall(x86=239)
 # locations will correspond for futex() calls).  This system call is
 # typically used to implement the contended case of a lock in shared
 # memory, as described in futex(7).
-futex = IrregularEmulatedSyscall(x86=240, x64=202, generic=98)
+futex = IrregularEmulatedSyscall(x86=240, x64=202, generic=98, ppc64=221)
 
 #  int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask);
 #
@@ -1199,7 +1274,7 @@ futex = IrregularEmulatedSyscall(x86=240, x64=202, generic=98)
 # calling process is used.  The argument cpusetsize is the length
 # (in bytes) of the data pointed to by mask.  Normally this argument
 # would be specified as sizeof(cpu_set_t).
-sched_setaffinity = IrregularEmulatedSyscall(x86=241, x64=203, generic=122)
+sched_setaffinity = IrregularEmulatedSyscall(x86=241, x64=203, generic=122, ppc64=222)
 
 #  int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask);
 #
@@ -1207,7 +1282,7 @@ sched_setaffinity = IrregularEmulatedSyscall(x86=241, x64=203, generic=122)
 # ID is pid into the cpu_set_t structure pointed to by mask.  The
 # cpusetsize argument specifies the size (in bytes) of mask.  If pid
 # is zero, then the mask of the calling process is returned.
-sched_getaffinity = IrregularEmulatedSyscall(x86=242, x64=204, generic=123)
+sched_getaffinity = IrregularEmulatedSyscall(x86=242, x64=204, generic=123, ppc64=223)
 
 # int sched_setattr(pid_t pid, struct sched_attr *attr,
 #                   unsigned int flags);
@@ -1219,7 +1294,7 @@ sched_getaffinity = IrregularEmulatedSyscall(x86=242, x64=204, generic=123)
 #
 # XXX Do we want to restrict somehow how this plays with rr's
 # scheduling?
-sched_setattr = EmulatedSyscall(x86=351, x64=314, generic=274)
+sched_setattr = EmulatedSyscall(x86=351, x64=314, generic=274, ppc64=355)
 
 # int sched_getattr(pid_t pid, struct sched_attr *attr,
 #                   unsigned int size, unsigned int flags);
@@ -1228,7 +1303,7 @@ sched_setattr = EmulatedSyscall(x86=351, x64=314, generic=274)
 # associated attributes for the thread whose ID is specified in pid.
 # If pid equals zero, the scheduling policy and attributes of the call‐
 # ing thread will be retrieved.
-sched_getattr = IrregularEmulatedSyscall(x86=352, x64=315, generic=275)
+sched_getattr = IrregularEmulatedSyscall(x86=352, x64=315, generic=275, ppc64=356)
 
 #  int set_thread_area(struct user_desc *u_info)
 #
@@ -1245,27 +1320,27 @@ sched_getattr = IrregularEmulatedSyscall(x86=352, x64=315, generic=275)
 set_thread_area = IrregularEmulatedSyscall(x86=243, x64=205)
 
 get_thread_area = IrregularEmulatedSyscall(x86=244, x64=211)
-io_setup = IrregularEmulatedSyscall(x86=245, x64=206, generic=0)
-io_destroy = UnsupportedSyscall(x86=246, x64=207, generic=1)
-io_getevents = UnsupportedSyscall(x86=247, x64=208, generic=4)
-io_submit = UnsupportedSyscall(x86=248, x64=209, generic=2)
-io_cancel = UnsupportedSyscall(x86=249, x64=210, generic=3)
+io_setup = IrregularEmulatedSyscall(x86=245, x64=206, generic=0, ppc64=227)
+io_destroy = UnsupportedSyscall(x86=246, x64=207, generic=1, ppc64=228)
+io_getevents = UnsupportedSyscall(x86=247, x64=208, generic=4, ppc64=229)
+io_submit = UnsupportedSyscall(x86=248, x64=209, generic=2, ppc64=230)
+io_cancel = UnsupportedSyscall(x86=249, x64=210, generic=3, ppc64=231)
 
 #  int posix_fadvise(int fd, off_t offset, off_t len, int advice);
 #
 # Programs can use posix_fadvise() to announce an intention to access
 # file data in a specific pattern in the future, thus allowing the
 # kernel to perform appropriate optimizations.
-fadvise64 = EmulatedSyscall(x86=250, x64=221, generic=223)
+fadvise64 = EmulatedSyscall(x86=250, x64=221, generic=223, ppc64=233)
 
 #  void exit_group(int status)
 #
 # This system call is equivalent to exit(2) except that it terminates
 # not only the calling thread, but all threads in the calling
 # process's thread group.
-exit_group = IrregularEmulatedSyscall(x86=252, x64=231, generic=94)
+exit_group = IrregularEmulatedSyscall(x86=252, x64=231, generic=94, ppc64=234)
 
-lookup_dcookie = UnsupportedSyscall(x86=253, x64=212)
+lookup_dcookie = UnsupportedSyscall(x86=253, x64=212, ppc64=235)
 
 #  int epoll_create(int size);
 #
@@ -1275,17 +1350,17 @@ lookup_dcookie = UnsupportedSyscall(x86=253, x64=212)
 # but just a hint to the kernel about how to dimension internal
 # structures.  When no longer required, the file descriptor returned
 # by epoll_create() should be closed by using close(2).
-epoll_create = EmulatedSyscall(x86=254, x64=213)
+epoll_create = EmulatedSyscall(x86=254, x64=213, ppc64=236)
 
 #  int epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 #
 # This system call performs control operations on the epoll instance
 # referred to by the file descriptor epfd.  It requests that the
 # operation op be performed for the target file descriptor, fd.
-epoll_ctl = EmulatedSyscall(x86=255, x64=233, generic=21)
+epoll_ctl = EmulatedSyscall(x86=255, x64=233, generic=21, ppc64=237)
 
 #  int epoll_wait(int epfd, struct epoll_event *events, int maxevents, int
-#timeout);
+# timeout);
 #
 # The epoll_wait() system call waits for events on the epoll instance
 # referred to by the file descriptor epfd.  The memory area pointed
@@ -1294,9 +1369,9 @@ epoll_ctl = EmulatedSyscall(x86=255, x64=233, generic=21)
 # maxevents argument must be greater than zero.
 #
 # XXX is this irregular?  CHECKED: (trace->recorded_regs.eax >= 0)
-epoll_wait = IrregularEmulatedSyscall(x86=256, x64=232)
+epoll_wait = IrregularEmulatedSyscall(x86=256, x64=232, ppc64=238)
 
-remap_file_pages = UnsupportedSyscall(x86=257, x64=216, generic=234)
+remap_file_pages = UnsupportedSyscall(x86=257, x64=216, generic=234, ppc64=239)
 
 #  long set_tid_address(int *tidptr);
 #
@@ -1309,20 +1384,30 @@ remap_file_pages = UnsupportedSyscall(x86=257, x64=216, generic=234)
 #
 # When set_child_tid is set, the very first thing the new process
 # does is writing its PID at this address.
-set_tid_address = EmulatedSyscall(x86=258, x64=218, generic=96)
+set_tid_address = EmulatedSyscall(x86=258, x64=218, generic=96, ppc64=232)
 
-timer_create = EmulatedSyscall(x86=259, x64=222, generic=107, arg3="typename Arch::__kernel_timer_t")
-timer_settime = EmulatedSyscall(x86=260, x64=223, generic=110, arg4="typename Arch::itimerspec")
-timer_gettime = EmulatedSyscall(x86=261, x64=224, generic=108, arg2="typename Arch::itimerspec")
-timer_getoverrun = EmulatedSyscall(x86=262, x64=225, generic=109)
-timer_delete = EmulatedSyscall(x86=263, x64=226, generic=111)
-clock_settime = EmulatedSyscall(x86=264, x64=227, generic=112, arg2="typename Arch::timespec")
+timer_create = EmulatedSyscall(
+    x86=259, x64=222, generic=107, arg3="typename Arch::__kernel_timer_t", ppc64=240
+)
+timer_settime = EmulatedSyscall(
+    x86=260, x64=223, generic=110, arg4="typename Arch::itimerspec", ppc64=241
+)
+timer_gettime = EmulatedSyscall(
+    x86=261, x64=224, generic=108, arg2="typename Arch::itimerspec", ppc64=242
+)
+timer_getoverrun = EmulatedSyscall(x86=262, x64=225, generic=109, ppc64=243)
+timer_delete = EmulatedSyscall(x86=263, x64=226, generic=111, ppc64=244)
+clock_settime = EmulatedSyscall(
+    x86=264, x64=227, generic=112, arg2="typename Arch::timespec", ppc64=245
+)
 
 #  int clock_gettime(clockid_t clk_id, struct timespec *tp);
 #
 # The functions clock_gettime() and clock_settime() retrieve and set
 # the time of the specified clock clk_id.
-clock_gettime = EmulatedSyscall(x86=265, x64=228, generic=113, arg2="typename Arch::timespec")
+clock_gettime = EmulatedSyscall(
+    x86=265, x64=228, generic=113, arg2="typename Arch::timespec", ppc64=246
+)
 
 #  int clock_getres(clockid_t clk_id, struct timespec *res)
 #
@@ -1333,9 +1418,11 @@ clock_gettime = EmulatedSyscall(x86=265, x64=228, generic=113, arg2="typename Ar
 # particular process.  If the time value pointed to by the argument
 # tp of clock_settime() is not a multiple of res, then it is
 # truncated to a multiple of res.
-clock_getres = EmulatedSyscall(x86=266, x64=229, generic=114, arg2="typename Arch::timespec")
+clock_getres = EmulatedSyscall(
+    x86=266, x64=229, generic=114, arg2="typename Arch::timespec", ppc64=247
+)
 
-clock_nanosleep = IrregularEmulatedSyscall(x86=267, x64=230, generic=115)
+clock_nanosleep = IrregularEmulatedSyscall(x86=267, x64=230, generic=115, ppc64=248)
 
 #  int statfs(const char *path, struct statfs *buf)
 #
@@ -1346,8 +1433,8 @@ clock_nanosleep = IrregularEmulatedSyscall(x86=267, x64=230, generic=115)
 #
 # FIXME: we use arg3() here, although according to man pages this system
 # call has only 2 parameters. However, strace tells another story...
-statfs64 = EmulatedSyscall(x86=268, arg3="struct Arch::statfs64_t")
-fstatfs64 = EmulatedSyscall(x86=269, arg3="struct Arch::statfs64_t")
+statfs64 = EmulatedSyscall(x86=268, arg3="struct Arch::statfs64_t", ppc64=252)
+fstatfs64 = EmulatedSyscall(x86=269, arg3="struct Arch::statfs64_t", ppc64=253)
 
 #  int tgkill(int tgid, int tid, int sig)
 #
@@ -1356,7 +1443,7 @@ fstatfs64 = EmulatedSyscall(x86=269, arg3="struct Arch::statfs64_t")
 # to send a signal to a process (i.e., thread group) as a whole, and
 # the signal will be delivered to an arbitrary thread within that
 # process.)
-tgkill = EmulatedSyscall(x86=270, x64=234, generic=131)
+tgkill = EmulatedSyscall(x86=270, x64=234, generic=131, ppc64=250)
 
 #  int utimes(const char *filename, const struct timeval times[2])
 #
@@ -1364,23 +1451,25 @@ tgkill = EmulatedSyscall(x86=270, x64=234, generic=131)
 # of the inode specified by filename to the actime and modtime fields
 # of times respectively.
 #
-utimes = EmulatedSyscall(x86=271, x64=235)
+utimes = EmulatedSyscall(x86=271, x64=235, ppc64=251)
 
 fadvise64_64 = EmulatedSyscall(x86=272)
 
 vserver = InvalidSyscall(x86=273, x64=236)
-mbind = EmulatedSyscall(x86=274, x64=237, generic=235)
-get_mempolicy = IrregularEmulatedSyscall(x86=275, x64=239, generic=236)
-set_mempolicy = EmulatedSyscall(x86=276, x64=238, generic=237)
+mbind = EmulatedSyscall(x86=274, x64=237, generic=235, ppc64=259)
+get_mempolicy = IrregularEmulatedSyscall(x86=275, x64=239, generic=236, ppc64=260)
+set_mempolicy = EmulatedSyscall(x86=276, x64=238, generic=237, ppc64=261)
 
-mq_open = EmulatedSyscall(x86=277, x64=240, generic=180)
-mq_unlink = EmulatedSyscall(x86=278, x64=241, generic=181)
-mq_timedsend = EmulatedSyscall(x86=279, x64=242, generic=182)
-mq_timedreceive = IrregularEmulatedSyscall(x86=280, x64=243, generic=183)
-mq_notify = EmulatedSyscall(x86=281, x64=244, generic=184)
-mq_getsetattr = EmulatedSyscall(x86=282, x64=245, generic=185, arg3="struct Arch::mq_attr")
+mq_open = EmulatedSyscall(x86=277, x64=240, generic=180, ppc64=262)
+mq_unlink = EmulatedSyscall(x86=278, x64=241, generic=181, ppc64=263)
+mq_timedsend = EmulatedSyscall(x86=279, x64=242, generic=182, ppc64=264)
+mq_timedreceive = IrregularEmulatedSyscall(x86=280, x64=243, generic=183, ppc64=265)
+mq_notify = EmulatedSyscall(x86=281, x64=244, generic=184, ppc64=266)
+mq_getsetattr = EmulatedSyscall(
+    x86=282, x64=245, generic=185, arg3="struct Arch::mq_attr", ppc64=267
+)
 
-kexec_load = UnsupportedSyscall(x86=283, x64=246, generic=104)
+kexec_load = UnsupportedSyscall(x86=283, x64=246, generic=104, ppc64=268)
 
 #  int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options);
 #
@@ -1390,19 +1479,19 @@ kexec_load = UnsupportedSyscall(x86=283, x64=246, generic=104)
 # distinguish this case from that where a child was in a waitable
 # state, zero out the si_pid field before the call and check for a
 # nonzero value in this field after the call returns.
-waitid = IrregularEmulatedSyscall(x86=284, x64=247, generic=95)
+waitid = IrregularEmulatedSyscall(x86=284, x64=247, generic=95, ppc64=272)
 
-add_key = EmulatedSyscall(x86=286, x64=248, generic=217)
-request_key = UnsupportedSyscall(x86=287, x64=249, generic=218)
-keyctl = IrregularEmulatedSyscall(x86=288, x64=250, generic=219)
-ioprio_set = EmulatedSyscall(x86=289, x64=251, generic=30)
-ioprio_get = EmulatedSyscall(x86=290, x64=252, generic=31)
+add_key = EmulatedSyscall(x86=286, x64=248, generic=217, ppc64=269)
+request_key = UnsupportedSyscall(x86=287, x64=249, generic=218, ppc64=270)
+keyctl = IrregularEmulatedSyscall(x86=288, x64=250, generic=219, ppc64=271)
+ioprio_set = EmulatedSyscall(x86=289, x64=251, generic=30, ppc64=273)
+ioprio_get = EmulatedSyscall(x86=290, x64=252, generic=31, ppc64=274)
 
 #  int inotify_init(void)
 #
 # inotify_init() initializes a new inotify instance and returns a
 # file descriptor associated with a new inotify event queue.
-inotify_init = EmulatedSyscall(x86=291, x64=253)
+inotify_init = EmulatedSyscall(x86=291, x64=253, ppc64=275)
 
 #  int inotify_add_watch(int fd, const char *pathname, uint32_t mask)
 #
@@ -1413,41 +1502,41 @@ inotify_init = EmulatedSyscall(x86=291, x64=253)
 # list is to be modified.  The events to be monitored for pathname
 # are specified in the mask bit-mask argument.  See inotify(7) for a
 # description of the bits that can be set in mask.
-inotify_add_watch = EmulatedSyscall(x86=292, x64=254, generic=27)
+inotify_add_watch = EmulatedSyscall(x86=292, x64=254, generic=27, ppc64=276)
 
 #  int inotify_rm_watch(int fd, uint32_t wd)
 #
 # inotify_rm_watch() removes the watch associated with the watch
 # descriptor wd from the inotify instance associated with the file
 # descriptor fd.
-inotify_rm_watch = EmulatedSyscall(x86=293, x64=255, generic=28)
+inotify_rm_watch = EmulatedSyscall(x86=293, x64=255, generic=28, ppc64=277)
 
-migrate_pages = UnsupportedSyscall(x86=294, x64=256, generic=238)
+migrate_pages = UnsupportedSyscall(x86=294, x64=256, generic=238, ppc64=258)
 
 #  int openat(int dirfd, const char *pathname, int flags);
 #  int openat(int dirfd, const char *pathname, int flags, mode_t mode);
 #
 # The openat() system call operates in exactly the same way as
 # open(2), except for the differences described in this manual page.
-openat = IrregularEmulatedSyscall(x86=295, x64=257, generic=56)
+openat = IrregularEmulatedSyscall(x86=295, x64=257, generic=56, ppc64=286)
 
 #  int mkdirat(int dirfd, const char *pathname, mode_t mode);
 #
 # The mkdirat() system call operates in exactly the same way as
 # mkdir(2), except for the differences described in this manual
 # page....
-mkdirat = EmulatedSyscall(x86=296, x64=258, generic=34)
+mkdirat = EmulatedSyscall(x86=296, x64=258, generic=34, ppc64=287)
 
-mknodat = EmulatedSyscall(x86=297, x64=259, generic=33)
-fchownat = EmulatedSyscall(x86=298, x64=260, generic=54)
-futimesat = UnsupportedSyscall(x86=299, x64=261)
+mknodat = EmulatedSyscall(x86=297, x64=259, generic=33, ppc64=288)
+fchownat = EmulatedSyscall(x86=298, x64=260, generic=54, ppc64=289)
+futimesat = UnsupportedSyscall(x86=299, x64=261, ppc64=290)
 
 #  int fstatat(int dirfd, const char *pathname, struct stat *buf, int flags);
 #
 # The fstatat() system call operates in exactly the same way as
 # stat(2), except for the differences described in this manual
 # page....
-fstatat = EmulatedSyscall(x64=262, generic=79, arg3="struct Arch::stat_t")
+fstatat = EmulatedSyscall(x64=262, generic=79, ppc64=291, arg3="struct Arch::stat_t")
 fstatat64 = EmulatedSyscall(x86=300, arg3="struct Arch::stat64_t")
 
 #  int unlinkat(int dirfd, const char *pathname, int flags)
@@ -1456,33 +1545,33 @@ fstatat64 = EmulatedSyscall(x86=300, arg3="struct Arch::stat64_t")
 # either unlink(2) or rmdir(2) (depending on whether or not flags
 # includes the AT_REMOVEDIR flag) except for the differences
 # described in this manual page.
-unlinkat = EmulatedSyscall(x86=301, x64=263, generic=35)
+unlinkat = EmulatedSyscall(x86=301, x64=263, generic=35, ppc64=292)
 
-renameat = EmulatedSyscall(x86=302, x64=264, generic=38)
-linkat = EmulatedSyscall(x86=303, x64=265, generic=37)
-symlinkat = EmulatedSyscall(x86=304, x64=266, generic=36)
-readlinkat = IrregularEmulatedSyscall(x86=305, x64=267, generic=78)
-fchmodat = EmulatedSyscall(x86=306, x64=268, generic=53)
+renameat = EmulatedSyscall(x86=302, x64=264, generic=38, ppc64=293)
+linkat = EmulatedSyscall(x86=303, x64=265, generic=37, ppc64=294)
+symlinkat = EmulatedSyscall(x86=304, x64=266, generic=36, ppc64=295)
+readlinkat = IrregularEmulatedSyscall(x86=305, x64=267, generic=78, ppc64=296)
+fchmodat = EmulatedSyscall(x86=306, x64=268, generic=53, ppc64=297)
 
 #  int faccessat(int dirfd, const char *pathname, int mode, int flags)
 #
 # The faccessat() system call operates in exactly the same way as
 # access(2), except for the differences described in this manual
 # page....
-faccessat = EmulatedSyscall(x86=307, x64=269, generic=48)
+faccessat = EmulatedSyscall(x86=307, x64=269, generic=48, ppc64=298)
 
 #  int faccessat2(int dirfd, const char *pathname, int mode, int flags)
 #
 # The faccessat2() system call operates in exactly the same way as
 # access(2), except for the differences described in this manual
 # page...
-faccessat2 = EmulatedSyscall(x86=439, x64=439, generic=439)
+faccessat2 = EmulatedSyscall(x86=439, x64=439, generic=439, ppc64=439)
 
-pselect6 = IrregularEmulatedSyscall(x86=308, x64=270, generic=72)
+pselect6 = IrregularEmulatedSyscall(x86=308, x64=270, generic=72, ppc64=280)
 
-ppoll = IrregularEmulatedSyscall(x86=309, x64=271, generic=73)
+ppoll = IrregularEmulatedSyscall(x86=309, x64=271, generic=73, ppc64=281)
 
-unshare = EmulatedSyscall(x86=310, x64=272, generic=97)
+unshare = EmulatedSyscall(x86=310, x64=272, generic=97, ppc64=282)
 
 #  long set_robust_list(struct robust_list_head *head, size_t len)
 #
@@ -1493,12 +1582,19 @@ unshare = EmulatedSyscall(x86=310, x64=272, generic=97)
 #
 # set_robust_list sets the head of the list of robust futexes owned
 # by the current thread to head.  len is the size of *head.
-set_robust_list = EmulatedSyscall(x86=311, x64=273, generic=99)
+set_robust_list = EmulatedSyscall(x86=311, x64=273, generic=99, ppc64=300)
 
-get_robust_list = EmulatedSyscall(x86=312, x64=274, generic=100, arg2="typename Arch::unsigned_word", arg3="typename Arch::size_t")
+get_robust_list = EmulatedSyscall(
+    x86=312,
+    x64=274,
+    generic=100,
+    arg2="typename Arch::unsigned_word",
+    arg3="typename Arch::size_t",
+    ppc64=299,
+)
 
 #  ssize_t splice(int fd_in, loff_t *off_in, int fd_out, loff_t *off_out,
-#size_t len, unsigned int flags);
+# size_t len, unsigned int flags);
 #
 # splice() moves data between two file descriptors without copying
 # between kernel address space and user address space.  It transfers
@@ -1513,23 +1609,25 @@ get_robust_list = EmulatedSyscall(x86=312, x64=274, generic=100, arg2="typename 
 # NOTE: Technically, the following implementation is unsound for
 # programs that splice with stdin/stdout/stderr and have output
 # redirected during replay.  But, *crickets*.
-splice = IrregularEmulatedSyscall(x86=313, x64=275, generic=76)
+splice = IrregularEmulatedSyscall(x86=313, x64=275, generic=76, ppc64=283)
 
-sync_file_range = IrregularEmulatedSyscall(x86=314, x64=277, generic=84)
-tee = UnsupportedSyscall(x86=315, x64=276, generic=77)
-vmsplice = UnsupportedSyscall(x86=316, x64=278, generic=75)
-move_pages = UnsupportedSyscall(x86=317, x64=279, generic=239)
-getcpu = EmulatedSyscall(x86=318, x64=309, generic=168, arg1="unsigned int", arg2="unsigned int")
-epoll_pwait = IrregularEmulatedSyscall(x86=319, x64=281, generic=22)
+sync_file_range = IrregularEmulatedSyscall(x86=314, x64=277, generic=84, ppc64=308)
+tee = UnsupportedSyscall(x86=315, x64=276, generic=77, ppc64=284)
+vmsplice = UnsupportedSyscall(x86=316, x64=278, generic=75, ppc64=285)
+move_pages = UnsupportedSyscall(x86=317, x64=279, generic=239, ppc64=301)
+getcpu = EmulatedSyscall(
+    x86=318, x64=309, generic=168, arg1="unsigned int", arg2="unsigned int", ppc64=302
+)
+epoll_pwait = IrregularEmulatedSyscall(x86=319, x64=281, generic=22, ppc64=303)
 
 #  int utimensat(int dirfd, const char *pathname, const struct timespec
-#times[2], int flags);
+# times[2], int flags);
 #
 # utimensat() and futimens() update the timestamps of a file with
 # nanosecond precision.  This contrasts with the historical utime(2)
 # and utimes(2), which permit only second and microsecond precision,
 # respectively, when setting file timestamps.
-utimensat = EmulatedSyscall(x86=320, x64=280, generic=88)
+utimensat = EmulatedSyscall(x86=320, x64=280, generic=88, ppc64=304)
 
 #  int signalfd(int fd, const sigset_t *mask, int flags);
 # There are two underlying Linux system calls: signalfd() and the more
@@ -1537,22 +1635,22 @@ utimensat = EmulatedSyscall(x86=320, x64=280, generic=88)
 # argument. The latter system call implements the flags values described
 # above. Starting with glibc 2.9, the signalfd() wrapper function will
 # use signalfd4() where it is available.
-signalfd = EmulatedSyscall(x86=321, x64=282)
+signalfd = EmulatedSyscall(x86=321, x64=282, ppc64=305)
 
 #  int timerfd_create(int clockid, int flags);
 #
 # timerfd_create() creates a new timer object, and returns a file
 # descriptor that refers to that timer.
-timerfd_create = EmulatedSyscall(x86=322, x64=283, generic=85)
+timerfd_create = EmulatedSyscall(x86=322, x64=283, generic=85, ppc64=306)
 
-eventfd = EmulatedSyscall(x86=323, x64=284)
+eventfd = EmulatedSyscall(x86=323, x64=284, ppc64=307)
 
 # int fallocate(int fd, int mode, off_t offset, off_t len);
 #
 # fallocate() allows the caller to directly manipulate the allocated
 # disk space for the file referred to by fd for the byte range
 # starting at offset and continuing for len bytes
-fallocate = EmulatedSyscall(x86=324, x64=285, generic=47)
+fallocate = EmulatedSyscall(x86=324, x64=285, generic=47, ppc64=309)
 
 #  int timerfd_settime(int fd, int flags,
 #                      const struct itimerspec *new_value,
@@ -1560,14 +1658,18 @@ fallocate = EmulatedSyscall(x86=324, x64=285, generic=47)
 #
 # timerfd_settime() arms (starts) or disarms (stops) the timer
 # referred to by the file descriptor fd.
-timerfd_settime = EmulatedSyscall(x86=325, x64=286, generic=86, arg4="typename Arch::itimerspec")
+timerfd_settime = EmulatedSyscall(
+    x86=325, x64=286, generic=86, arg4="typename Arch::itimerspec", ppc64=311
+)
 
 #  int timerfd_gettime(int fd, struct itimerspec *curr_value);
 #
 # timerfd_gettime() returns, in curr_value, an itimerspec structure
 # that contains the current setting of the timer referred to by the
 # file descriptor fd.
-timerfd_gettime = EmulatedSyscall(x86=326, x64=287, generic=87, arg2="typename Arch::itimerspec")
+timerfd_gettime = EmulatedSyscall(
+    x86=326, x64=287, generic=87, arg2="typename Arch::itimerspec", ppc64=312
+)
 
 #  int signalfd(int fd, const sigset_t *mask, int flags);
 # There are two underlying Linux system calls: signalfd() and the more
@@ -1575,7 +1677,7 @@ timerfd_gettime = EmulatedSyscall(x86=326, x64=287, generic=87, arg2="typename A
 # argument. The latter system call implements the flags values described
 # above. Starting with glibc 2.9, the signalfd() wrapper function will
 # use signalfd4() where it is available.
-signalfd4 = EmulatedSyscall(x86=327, x64=289, generic=74)
+signalfd4 = EmulatedSyscall(x86=327, x64=289, generic=74, ppc64=313)
 
 #  int eventfd(unsigned int initval, int flags);
 #
@@ -1585,7 +1687,7 @@ signalfd4 = EmulatedSyscall(x86=327, x64=289, generic=74)
 # unsigned 64-bit integer (uint64_t) counter that is maintained by
 # the kernel.  This counter is initialized with the value specified
 # in the argument initval.
-eventfd2 = EmulatedSyscall(x86=328, x64=290, generic=19)
+eventfd2 = EmulatedSyscall(x86=328, x64=290, generic=19, ppc64=314)
 
 #  int epoll_create1(int flags);
 #
@@ -1593,20 +1695,20 @@ eventfd2 = EmulatedSyscall(x86=328, x64=290, generic=19)
 # if the passed flag value is 0, they are completely identical.  The
 # flag argument can be used to set the close-on-exec flag on the new
 # file descriptor.
-epoll_create1 = EmulatedSyscall(x86=329, x64=291, generic=20)
+epoll_create1 = EmulatedSyscall(x86=329, x64=291, generic=20, ppc64=315)
 
-dup3 = IrregularEmulatedSyscall(x86=330, x64=292, generic=24)
+dup3 = IrregularEmulatedSyscall(x86=330, x64=292, generic=24, ppc64=316)
 
 #  int pipe2(int pipefd[2], int flags)
 #
 # If flags is 0, then pipe2() is the same as pipe().  The following
 # values can be bitwise ORed in flags to obtain different behavior...
-pipe2 = EmulatedSyscall(x86=331, x64=293, generic=59, arg1="int[2]")
+pipe2 = EmulatedSyscall(x86=331, x64=293, generic=59, arg1="int[2]", ppc64=317)
 
-inotify_init1 = EmulatedSyscall(x86=332, x64=294, generic=26)
+inotify_init1 = EmulatedSyscall(x86=332, x64=294, generic=26, ppc64=318)
 
-preadv = IrregularEmulatedSyscall(x86=333, x64=295, generic=69)
-pwritev = EmulatedSyscall(x86=334, x64=296, generic=70)
+preadv = IrregularEmulatedSyscall(x86=333, x64=295, generic=69, ppc64=320)
+pwritev = EmulatedSyscall(x86=334, x64=296, generic=70, ppc64=321)
 
 #  int rt_sigqueueinfo(pid_t tgid, int sig, siginfo_t *uinfo);
 #  int rt_tgsigqueueinfo(pid_t tgid, pid_t tid, int sig,
@@ -1617,8 +1719,8 @@ pwritev = EmulatedSyscall(x86=334, x64=296, generic=70)
 # or thread.  The receiver of the signal can obtain the accompanying
 # data by establishing a signal handler with the sigaction(2)
 # SA_SIGINFO flag.
-rt_sigqueueinfo = EmulatedSyscall(x86=178, x64=129, generic=138)
-rt_tgsigqueueinfo = EmulatedSyscall(x86=335, x64=297, generic=240)
+rt_sigqueueinfo = EmulatedSyscall(x86=178, x64=129, generic=138, ppc64=177)
+rt_tgsigqueueinfo = EmulatedSyscall(x86=335, x64=297, generic=240, ppc64=322)
 
 #  int perf_event_open(struct perf_event_attr *attr,
 #                      pid_t pid, int cpu, int group_fd,
@@ -1627,7 +1729,7 @@ rt_tgsigqueueinfo = EmulatedSyscall(x86=335, x64=297, generic=240)
 # Given a list of parameters, perf_event_open() returns a file
 # descriptor, for use in subsequent system calls (read(2), mmap(2),
 # prctl(2), fcntl(2), etc.).
-perf_event_open = IrregularEmulatedSyscall(x86=336, x64=298, generic=241)
+perf_event_open = IrregularEmulatedSyscall(x86=336, x64=298, generic=241, ppc64=319)
 
 #  int recvmmsg(int sockfd, struct mmsghdr *msgvec,
 #               unsigned int vlen, unsigned int flags,
@@ -1638,13 +1740,13 @@ perf_event_open = IrregularEmulatedSyscall(x86=336, x64=298, generic=241)
 # a single system call.  (This has performance benefits for some
 # applications.)  A further extension over recvmsg(2) is support for
 # a timeout on the receive operation.
-recvmmsg = IrregularEmulatedSyscall(x86=337, x64=299, generic=243)
+recvmmsg = IrregularEmulatedSyscall(x86=337, x64=299, generic=243, ppc64=343)
 
-fanotify_init = EmulatedSyscall(x86=338, x64=300, generic=262)
-fanotify_mark = EmulatedSyscall(x86=339, x64=301, generic=263)
+fanotify_init = EmulatedSyscall(x86=338, x64=300, generic=262, ppc64=323)
+fanotify_mark = EmulatedSyscall(x86=339, x64=301, generic=263, ppc64=324)
 
 #  int prlimit(pid_t pid, int resource, const struct rlimit *new_limit, struct
-#rlimit *old_limit);
+# rlimit *old_limit);
 #
 # The Linux-specific prlimit() system call combines and extends the
 # functionality of setrlimit() and getrlimit().  It can be used to
@@ -1654,12 +1756,16 @@ fanotify_mark = EmulatedSyscall(x86=339, x64=301, generic=263)
 # can set a limit on the stack size that will trigger a synchronous SIGSEGV,
 # and we expect synchronous SIGSEGVs to be triggered by the kernel
 # during replay.
-prlimit64 = EmulatedSyscall(x86=340, x64=302, generic=261, arg4="typename Arch::rlimit64")
+prlimit64 = EmulatedSyscall(
+    x86=340, x64=302, generic=261, arg4="typename Arch::rlimit64", ppc64=325
+)
 
-name_to_handle_at = IrregularEmulatedSyscall(x86=341, x64=303, generic=264)
-open_by_handle_at = EmulatedSyscall(x86=342, x64=304, generic=265)
-clock_adjtime = EmulatedSyscall(x86=343, x64=305, generic=266, arg2="typename Arch::timex")
-syncfs = IrregularEmulatedSyscall(x86=344, x64=306, generic=267)
+name_to_handle_at = IrregularEmulatedSyscall(x86=341, x64=303, generic=264, ppc64=345)
+open_by_handle_at = EmulatedSyscall(x86=342, x64=304, generic=265, ppc64=346)
+clock_adjtime = EmulatedSyscall(
+    x86=343, x64=305, generic=266, arg2="typename Arch::timex", ppc64=347
+)
+syncfs = IrregularEmulatedSyscall(x86=344, x64=306, generic=267, ppc64=348)
 
 #  int sendmmsg(int sockfd, struct mmsghdr *msgvec, unsigned int vlen,
 #               unsigned int flags);
@@ -1668,33 +1774,35 @@ syncfs = IrregularEmulatedSyscall(x86=344, x64=306, generic=267)
 # allows the caller to transmit multiple messages on a socket using a
 # single system call.  (This has performance benefits for some
 # applications.)
-sendmmsg = IrregularEmulatedSyscall(x86=345, x64=307, generic=269)
+sendmmsg = IrregularEmulatedSyscall(x86=345, x64=307, generic=269, ppc64=349)
 
-setns = EmulatedSyscall(x86=346, x64=308, generic=268)
-process_vm_readv = IrregularEmulatedSyscall(x86=347, x64=310, generic=270)
-process_vm_writev = IrregularEmulatedSyscall(x86=348, x64=311, generic=271)
-kcmp = EmulatedSyscall(x86=349, x64=312, generic=272)
-finit_module = UnsupportedSyscall(x86=350, x64=313, generic=273)
-renameat2 = EmulatedSyscall(x86=353, x64=316, generic=276)
-seccomp = IrregularEmulatedSyscall(x86=354, x64=317, generic=277)
-getrandom = IrregularEmulatedSyscall(x86=355, x64=318, generic=278)
-memfd_create = IrregularEmulatedSyscall(x86=356, x64=319, generic=279)
+setns = EmulatedSyscall(x86=346, x64=308, generic=268, ppc64=350)
+process_vm_readv = IrregularEmulatedSyscall(x86=347, x64=310, generic=270, ppc64=351)
+process_vm_writev = IrregularEmulatedSyscall(x86=348, x64=311, generic=271, ppc64=352)
+kcmp = EmulatedSyscall(x86=349, x64=312, generic=272, ppc64=354)
+finit_module = UnsupportedSyscall(x86=350, x64=313, generic=273, ppc64=353)
+renameat2 = EmulatedSyscall(x86=353, x64=316, generic=276, ppc64=357)
+seccomp = IrregularEmulatedSyscall(x86=354, x64=317, generic=277, ppc64=358)
+getrandom = IrregularEmulatedSyscall(x86=355, x64=318, generic=278, ppc64=359)
+memfd_create = IrregularEmulatedSyscall(x86=356, x64=319, generic=279, ppc64=360)
 arch_prctl = IrregularEmulatedSyscall(x86=384, x64=158)
 
-bpf = IrregularEmulatedSyscall(x86=357, x64=321, generic=280)
-execveat = IrregularEmulatedSyscall(x86=358, x64=322, generic=281)
-userfaultfd = IrregularEmulatedSyscall(x86=374, x64=323, generic=282)
-membarrier = EmulatedSyscall(x86=375, x64=324, generic=283)
-mlock2 = UnsupportedSyscall(x86=376, x64=325, generic=284)
-copy_file_range = IrregularEmulatedSyscall(x86=377, x64=326, generic=285)
-preadv2 = UnsupportedSyscall(x86=378, x64=327, generic=286)
-pwritev2 = UnsupportedSyscall(x86=379, x64=328, generic=287)
-pkey_mprotect = IrregularEmulatedSyscall(x86=380, x64=329, generic=288)
-pkey_alloc = EmulatedSyscall(x86=381, x64=330, generic=289)
-pkey_free = EmulatedSyscall(x86=382, x64=331, generic=290)
-statx = EmulatedSyscall(x86=383, x64=332, generic=291, arg5="typename Arch::statx_struct")
-io_pgetevents = UnsupportedSyscall(x86=385, x64=333, generic=292)
-rseq = IrregularEmulatedSyscall(x86=386, x64=334, generic=293)
+bpf = IrregularEmulatedSyscall(x86=357, x64=321, generic=280, ppc64=361)
+execveat = IrregularEmulatedSyscall(x86=358, x64=322, generic=281, ppc64=362)
+userfaultfd = IrregularEmulatedSyscall(x86=374, x64=323, generic=282, ppc64=364)
+membarrier = EmulatedSyscall(x86=375, x64=324, generic=283, ppc64=365)
+mlock2 = UnsupportedSyscall(x86=376, x64=325, generic=284, ppc64=378)
+copy_file_range = IrregularEmulatedSyscall(x86=377, x64=326, generic=285, ppc64=379)
+preadv2 = UnsupportedSyscall(x86=378, x64=327, generic=286, ppc64=380)
+pwritev2 = UnsupportedSyscall(x86=379, x64=328, generic=287, ppc64=381)
+pkey_mprotect = IrregularEmulatedSyscall(x86=380, x64=329, generic=288, ppc64=386)
+pkey_alloc = EmulatedSyscall(x86=381, x64=330, generic=289, ppc64=384)
+pkey_free = EmulatedSyscall(x86=382, x64=331, generic=290, ppc64=385)
+statx = EmulatedSyscall(
+    x86=383, x64=332, generic=291, arg5="typename Arch::statx_struct", ppc64=383
+)
+io_pgetevents = UnsupportedSyscall(x86=385, x64=333, generic=292, ppc64=388)
+rseq = IrregularEmulatedSyscall(x86=386, x64=334, generic=293, ppc64=387)
 
 clock_gettime64 = EmulatedSyscall(x86=403, arg2="typename Arch::Arch64::timespec")
 clock_settime64 = EmulatedSyscall(x86=404, arg2="typename Arch::Arch64::timespec")
@@ -1739,7 +1847,7 @@ quotactl_fd = UnsupportedSyscall(all=443)
 landlock_create_ruleset = EmulatedSyscall(all=444)
 landlock_add_rule = EmulatedSyscall(all=445)
 landlock_restrict_self = EmulatedSyscall(all=446)
-memfd_secret = UnsupportedSyscall(all=447)
+memfd_secret = UnsupportedSyscall(x86=447, x64=447, generic=447)
 process_mrelease = UnsupportedSyscall(all=448)
 futex_waitv = UnsupportedSyscall(all=449)
 set_mempolicy_home_node = UnsupportedSyscall(all=450)
@@ -1761,69 +1869,78 @@ listxattrat = UnsupportedSyscall(all=465)
 removexattrat = UnsupportedSyscall(all=466)
 
 # restart_syscall is a little special.
-restart_syscall = RestartSyscall(x86=0, x64=219, generic=128)
+restart_syscall = RestartSyscall(x86=0, x64=219, generic=128, ppc64=0)
 
 # Internal rr syscall numbers.
 # These syscall numbers must be the same across all architectures.
-rrcall_init_preload = IrregularEmulatedSyscall(all=1000)
-rrcall_init_buffers = IrregularEmulatedSyscall(all=1001)
-rrcall_notify_syscall_hook_exit = IrregularEmulatedSyscall(all=1002)
-rrcall_notify_control_msg = IrregularEmulatedSyscall(all=1003)
-rrcall_reload_auxv = IrregularEmulatedSyscall(all=1004)
-rrcall_mprotect_record = IrregularEmulatedSyscall(all=1005)
-rrcall_notify_stap_semaphore_added = IrregularEmulatedSyscall(all=1006)
-rrcall_notify_stap_semaphore_removed = IrregularEmulatedSyscall(all=1007)
-rrcall_check_presence = IrregularEmulatedSyscall(all=1008)
-rrcall_detach_teleport = IrregularEmulatedSyscall(all=1009)
-rrcall_arm_time_slice = IrregularEmulatedSyscall(all=1010)
-rrcall_freeze_tid = IrregularEmulatedSyscall(all=1011)
-rrcall_rdtsc = IrregularEmulatedSyscall(all=1012)
+rrcall_init_preload = IrregularEmulatedSyscall(x86=1000, x64=1000, generic=1000)
+rrcall_init_buffers = IrregularEmulatedSyscall(x86=1001, x64=1001, generic=1001)
+rrcall_notify_syscall_hook_exit = IrregularEmulatedSyscall(
+    x86=1002, x64=1002, generic=1002
+)
+rrcall_notify_control_msg = IrregularEmulatedSyscall(x86=1003, x64=1003, generic=1003)
+rrcall_reload_auxv = IrregularEmulatedSyscall(x86=1004, x64=1004, generic=1004)
+rrcall_mprotect_record = IrregularEmulatedSyscall(x86=1005, x64=1005, generic=1005)
+rrcall_notify_stap_semaphore_added = IrregularEmulatedSyscall(
+    x86=1006, x64=1006, generic=1006
+)
+rrcall_notify_stap_semaphore_removed = IrregularEmulatedSyscall(
+    x86=1007, x64=1007, generic=1007
+)
+rrcall_check_presence = IrregularEmulatedSyscall(x86=1008, x64=1008, generic=1008)
+rrcall_detach_teleport = IrregularEmulatedSyscall(x86=1009, x64=1009, generic=1009)
+rrcall_arm_time_slice = IrregularEmulatedSyscall(x86=1010, x64=1010, generic=1010)
+rrcall_freeze_tid = IrregularEmulatedSyscall(x86=1011, x64=1011, generic=1011)
+rrcall_rdtsc = IrregularEmulatedSyscall(x86=1012, x64=1012, generic=1012)
 
 # These syscalls also appear under `socketcall` on x86.
-socket = EmulatedSyscall(x86=359, x64=41, generic=198)
-connect = IrregularEmulatedSyscall(x86=362, x64=42, generic=203)
-accept = IrregularEmulatedSyscall(x64=43, generic=202)
-sendto = IrregularEmulatedSyscall(x86=369, x64=44, generic=206)
-recvfrom = IrregularEmulatedSyscall(x86=371, x64=45, generic=207)
-sendmsg = IrregularEmulatedSyscall(x86=370, x64=46, generic=211)
-recvmsg = IrregularEmulatedSyscall(x86=372, x64=47, generic=212)
-shutdown = EmulatedSyscall(x86=373, x64=48, generic=210)
-bind = EmulatedSyscall(x86=361, x64=49, generic=200)
-listen = EmulatedSyscall(x86=363, x64=50, generic=201)
-getsockname = IrregularEmulatedSyscall(x86=367, x64=51, generic=204)
-getpeername = IrregularEmulatedSyscall(x86=368, x64=52, generic=205)
-socketpair = EmulatedSyscall(x86=360, x64=53, generic=199, arg4="int[2]")
-setsockopt = IrregularEmulatedSyscall(x86=366, x64=54, generic=208)
-getsockopt = IrregularEmulatedSyscall(x86=365, x64=55, generic=209)
-accept4 = IrregularEmulatedSyscall(x86=364, x64=288, generic=242)
+socket = EmulatedSyscall(x86=359, x64=41, generic=198, ppc64=326)
+connect = IrregularEmulatedSyscall(x86=362, x64=42, generic=203, ppc64=328)
+accept = IrregularEmulatedSyscall(x64=43, generic=202, ppc64=330)
+sendto = IrregularEmulatedSyscall(x86=369, x64=44, generic=206, ppc64=335)
+recvfrom = IrregularEmulatedSyscall(x86=371, x64=45, generic=207, ppc64=337)
+sendmsg = IrregularEmulatedSyscall(x86=370, x64=46, generic=211, ppc64=341)
+recvmsg = IrregularEmulatedSyscall(x86=372, x64=47, generic=212, ppc64=342)
+shutdown = EmulatedSyscall(x86=373, x64=48, generic=210, ppc64=338)
+bind = EmulatedSyscall(x86=361, x64=49, generic=200, ppc64=327)
+listen = EmulatedSyscall(x86=363, x64=50, generic=201, ppc64=329)
+getsockname = IrregularEmulatedSyscall(x86=367, x64=51, generic=204, ppc64=331)
+getpeername = IrregularEmulatedSyscall(x86=368, x64=52, generic=205, ppc64=332)
+socketpair = EmulatedSyscall(x86=360, x64=53, generic=199, arg4="int[2]", ppc64=333)
+setsockopt = IrregularEmulatedSyscall(x86=366, x64=54, generic=208, ppc64=339)
+getsockopt = IrregularEmulatedSyscall(x86=365, x64=55, generic=209, ppc64=340)
+accept4 = IrregularEmulatedSyscall(x86=364, x64=288, generic=242, ppc64=344)
 
 # These syscalls also appear under `ipc` on x86.
-shmget = EmulatedSyscall(x64=29, x86=395, generic=194)
-shmat = IrregularEmulatedSyscall(x64=30, x86=397, generic=196)
-shmctl = IrregularEmulatedSyscall(x64=31, x86=396, generic=195)
-semget = EmulatedSyscall(x64=64, x86=393, generic=190)
+shmget = EmulatedSyscall(x64=29, x86=395, generic=194, ppc64=395)
+shmat = IrregularEmulatedSyscall(x64=30, x86=397, generic=196, ppc64=397)
+shmctl = IrregularEmulatedSyscall(x64=31, x86=396, generic=195, ppc64=396)
+semget = EmulatedSyscall(x64=64, x86=393, generic=190, ppc64=393)
 semop = IrregularEmulatedSyscall(x64=65, generic=193)
-semctl = IrregularEmulatedSyscall(x64=66, x86=394, generic=191)
-shmdt = IrregularEmulatedSyscall(x64=67, x86=398, generic=197)
-msgget = EmulatedSyscall(x64=68, x86=399, generic=186)
-msgsnd = IrregularEmulatedSyscall(x64=69, x86=400, generic=189)
-msgrcv = IrregularEmulatedSyscall(x64=70, x86=401, generic=188)
-msgctl = IrregularEmulatedSyscall(x64=71, x86=402, generic=187)
-semtimedop = IrregularEmulatedSyscall(x64=220, generic=192)
+semctl = IrregularEmulatedSyscall(x64=66, x86=394, generic=191, ppc64=394)
+shmdt = IrregularEmulatedSyscall(x64=67, x86=398, generic=197, ppc64=398)
+msgget = EmulatedSyscall(x64=68, x86=399, generic=186, ppc64=399)
+msgsnd = IrregularEmulatedSyscall(x64=69, x86=400, generic=189, ppc64=400)
+msgrcv = IrregularEmulatedSyscall(x64=70, x86=401, generic=188, ppc64=401)
+msgctl = IrregularEmulatedSyscall(x64=71, x86=402, generic=187, ppc64=402)
+semtimedop = IrregularEmulatedSyscall(x64=220, generic=192, ppc64=392)
 
 # These syscalls simply don't exist on x86.
-tuxcall = InvalidSyscall(x64=184)
+tuxcall = InvalidSyscall(x64=184, ppc64=225)
 security = InvalidSyscall(x64=185)
 epoll_ctl_old = UnsupportedSyscall(x64=214)
 epoll_wait_old = UnsupportedSyscall(x64=215)
+
 
 def _syscalls():
     for name, obj in globals().items():
         if isinstance(obj, BaseSyscall):
             yield name, obj
 
+
 def all():
     return list(_syscalls())
+
 
 def for_arch(arch):
     for name, obj in all():

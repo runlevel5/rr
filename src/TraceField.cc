@@ -256,6 +256,11 @@ void print_trace_fields(ReplayTask* t, FrameTime event, uint64_t instruction_cou
               memset(value, 0, sizeof(value));
             }
             break;
+          case aarch64:
+          case ppc64le:
+            // No XMM registers on non-x86 architectures
+            memset(value, 0, sizeof(value));
+            break;
           default:
             FATAL() << "Unexpected architecture";
         }
@@ -289,6 +294,11 @@ void print_trace_fields(ReplayTask* t, FrameTime event, uint64_t instruction_cou
             } else {
               memset(value, 0, sizeof(value));
             }
+            break;
+          case aarch64:
+          case ppc64le:
+            // No YMM registers on non-x86 architectures
+            memset(value, 0, sizeof(value));
             break;
           default:
             FATAL() << "Unexpected architecture";

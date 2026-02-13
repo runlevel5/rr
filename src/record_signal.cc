@@ -431,8 +431,8 @@ static void handle_desched_event(RecordTask* t) {
   if (syscall_entry_ip == remote_code_ptr(untraced_record_only_entry) &&
       t->regs().syscall_result_signed() == -EFAULT) {
     intptr_t syscallno;
-    if (t->arch() == aarch64) {
-      // Untraced syscall, we may not have set original_syscallno for this on aarch64.
+    if (t->arch() == aarch64 || t->arch() == ppc64le) {
+      // Untraced syscall, we may not have set original_syscallno for this on aarch64/ppc64le.
       syscallno = t->regs().syscallno();
     } else {
       // On x86, syscall no is overwritten by return value.
@@ -451,8 +451,8 @@ static void handle_desched_event(RecordTask* t) {
       // if the arg1 has been overwritten by AutoRemoteSyscalls.
       auto r = t->regs();
       r.set_ip(syscall_entry_ip);
-      if (t->arch() == aarch64) {
-        // On AArch64, we need to restore arg1 from the stack argument from syscallbuf.
+      if (t->arch() == aarch64 || t->arch() == ppc64le) {
+        // On AArch64/PPC64LE, we need to restore arg1 from the stack argument from syscallbuf.
         auto orig_arg1_ptr = r.sp() + sizeof(long);
         auto orig_arg1 = t->read_mem(orig_arg1_ptr.cast<long>());
         r.set_arg1(orig_arg1);

@@ -1952,6 +1952,8 @@ static bool is_ld_mapping(string map_name) {
 static bool is_likely_interp(string fsname) {
 #ifdef __aarch64__
   return fsname == "/lib/ld-linux-aarch64.so.1";
+#elif defined(__powerpc64__)
+  return fsname == "/lib64/ld64.so.2";
 #else
   return fsname == "/lib64/ld-linux-x86-64.so.2" || fsname == "/lib/ld-linux.so.2";
 #endif
@@ -2369,6 +2371,10 @@ const vector<GdbServerRegister>& GdbServer::target_registers(
     case aarch64:
       add_range(GdbServerRegister::DREG_X0,
                 GdbServerRegister::DREG_NUM_LINUX_AARCH64);
+      break;
+    case ppc64le:
+      add_range(GdbServerRegister::DREG_PPC64_GPR0,
+                GdbServerRegister::DREG_NUM_LINUX_PPC64LE);
       break;
     default:
       FATAL() << "Unknown architecture";

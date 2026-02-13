@@ -567,9 +567,11 @@ set(GENERATED_FILES
   SyscallEnumsX64.generated
   SyscallEnumsX86.generated
   SyscallEnumsGeneric.generated
+  SyscallEnumsPPC64.generated
   SyscallEnumsForTestsX64.generated
   SyscallEnumsForTestsX86.generated
   SyscallEnumsForTestsGeneric.generated
+  SyscallEnumsForTestsPPC64.generated
   SyscallHelperFunctions.generated
   SyscallnameArch.generated
   SyscallRecordCase.generated
@@ -844,6 +846,7 @@ set(RR_GDB_RESOURCES
   aarch64-pauth.xml
   power64-core.xml
   power64-fpu.xml
+  power64-linux.xml
 )
 foreach(file ${RR_GDB_RESOURCES})
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/third-party/gdb/${file}"

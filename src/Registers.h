@@ -210,7 +210,17 @@ public:
     return RR_GET_REG_SIGNED(orig_eax, orig_rax, orig_syscall, orig_syscallno);
   }
   bool set_original_syscallno(intptr_t syscallno) {
-    return RR_SET_REG(orig_eax, orig_rax, orig_syscall, orig_syscallno, syscallno);
+    bool changed = RR_SET_REG(orig_eax, orig_rax, orig_syscall, orig_syscallno, syscallno);
+    // On PPC64LE, the kernel reads the syscall number from gpr[0], NOT from
+    // our manually-tracked orig_syscallno field. So when we change
+    // original_syscallno to hijack a syscall, we must also update gpr[0]
+    // so the kernel sees the new syscall number.
+    // On x86, orig_eax/orig_rax IS the register the kernel reads.
+    // On aarch64, orig_syscall IS the NT_ARM_SYSTEM_CALL register the kernel reads.
+    if (arch() == ppc64le) {
+      changed |= RR_SET_REG(eax, rax, x[8], gpr[0], syscallno);
+    }
+    return changed;
   }
 
   #define SYSCALL_REGISTER(name, x86case, x64case, arm64case, ppc64lecase)     \
@@ -440,6 +450,16 @@ public:
     return u.ppc64leregs.ccr;
   }
 
+  void set_ppc64le_ccr(uintptr_t val) {
+    DEBUG_ASSERT(arch() == ppc64le);
+    u.ppc64leregs.ccr = val;
+  }
+
+  uintptr_t ppc64le_trap() const {
+    DEBUG_ASSERT(arch() == ppc64le);
+    return u.ppc64leregs.trap;
+  }
+
   uintptr_t ppc64le_msr() const {
     DEBUG_ASSERT(arch() == ppc64le);
     return u.ppc64leregs.msr;
@@ -448,6 +468,11 @@ public:
   uintptr_t ppc64le_lr() const {
     DEBUG_ASSERT(arch() == ppc64le);
     return u.ppc64leregs.link;
+  }
+
+  uintptr_t ppc64le_ctr() const {
+    DEBUG_ASSERT(arch() == ppc64le);
+    return u.ppc64leregs.ctr;
   }
   // End of ppc64le specific accessors
 

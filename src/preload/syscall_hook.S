@@ -1265,8 +1265,8 @@ _syscall_hook_trampoline_raw:
            We'll save the full state onto the alt-stack. */
         mflr    11
 
-        /* Check for SYS_clone (220 on PPC64LE generic) — fall back to traced */
-        cmpdi   0, 220
+        /* Check for SYS_clone (120 on PPC64) — fall back to traced */
+        cmpdi   0, 120
         beq     .Lfallback_rawsyscall_ppc64le
 
         /* Load preload_thread_locals base address into r12 */

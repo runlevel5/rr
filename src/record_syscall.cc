@@ -2800,11 +2800,6 @@ void prepare_ptrace_legacy<ARM64Arch>(RecordTask*, TaskSyscallState&) {
   // Nothing to do - unimplemented on this architecture
 }
 
-template <>
-void prepare_ptrace_legacy<PPC64LEArch>(RecordTask*, TaskSyscallState&) {
-  // Nothing to do - unimplemented on this architecture
-}
-
 static int non_negative_command(int command) { return command < 0 ? INT32_MAX : command; }
 
 template <typename Arch>
@@ -3384,20 +3379,52 @@ static void prepare_exit(RecordTask* t) {
   t->set_regs(r);
   // This exits the SYS_rt_sigprocmask.  Now the tracee is ready to do our
   // bidding.
-  t->exit_syscall(arch);
+   LOG(warn) << "prepare_exit: about to exit_syscall for rt_sigprocmask hijack"
+             << " gpr[0]=" << r.syscallno()
+             << " orig_syscallno=" << r.original_syscallno()
+             << " arg1=" << r.arg1()
+             << " arg2=" << std::hex << r.arg2() << std::dec
+             << " arg3=" << r.arg3()
+             << " arg4=" << r.arg4()
+             << " ip=" << r.ip();
+  if (!t->exit_syscall(arch)) {
+    LOG(warn) << "prepare_exit: exit_syscall returned false (task died during rt_sigprocmask hijack)";
+    return;
+  }
+  LOG(debug) << "prepare_exit: rt_sigprocmask hijack completed, result="
+             << (intptr_t)t->regs().syscall_result()
+             << " ip=" << t->regs().ip();
   check_signals_while_exiting(t);
 
   // Do the actual buffer and fd cleanup.
+  LOG(debug) << "prepare_exit: about to destroy_buffers";
   t->destroy_buffers();
+  LOG(debug) << "prepare_exit: destroy_buffers completed";
 
   check_signals_while_exiting(t);
 
   // Restore these regs to what they would have been just before
   // the tracee trapped at SYS_exit/SYS_exit_group.  When we've finished
   // cleanup, we'll restart the call.
-  exit_regs.set_syscallno(exit_regs.original_syscallno());
+  // On PPC64LE, set_original_syscallno() also sets gpr[0] (the kernel's
+  // syscall register), so we must call set_syscallno() AFTER
+  // set_original_syscallno(-1) to ensure gpr[0] has the real exit syscall
+  // number, not -1.
+  intptr_t real_exit_syscallno = exit_regs.original_syscallno();
   exit_regs.set_original_syscallno(-1);
+  exit_regs.set_syscallno(real_exit_syscallno);
   exit_regs.set_ip(exit_regs.ip() - syscall_instruction_length(arch));
+  if (!is_at_syscall_instruction(t, exit_regs.ip())) {
+    uint8_t dbg_bytes[8] = {};
+    t->read_bytes_fallible(exit_regs.ip().to_data_ptr<void>(), sizeof(dbg_bytes), dbg_bytes);
+    LOG(warn) << "prepare_exit: ip=" << exit_regs.ip()
+              << " bytes=" << std::hex
+              << (int)dbg_bytes[0] << " " << (int)dbg_bytes[1] << " "
+              << (int)dbg_bytes[2] << " " << (int)dbg_bytes[3] << " "
+              << (int)dbg_bytes[4] << " " << (int)dbg_bytes[5] << " "
+              << (int)dbg_bytes[6] << " " << (int)dbg_bytes[7] << std::dec
+              << " original_ip=" << (exit_regs.ip() + syscall_instruction_length(arch));
+  }
   ASSERT(t, is_at_syscall_instruction(t, exit_regs.ip()))
       << "Tracee should have entered through int $0x80.";
   // Restart the SYS_exit call.

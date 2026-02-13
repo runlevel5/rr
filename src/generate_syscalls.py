@@ -55,7 +55,7 @@ def write_syscallname_arch(f):
         ("X86Arch", "x86"),
         ("X64Arch", "x64"),
         ("ARM64Arch", "generic"),
-        ("PPC64LEArch", "generic"),
+        ("PPC64LEArch", "ppc64"),
     ]:
         f.write(
             "template <> std::string syscallname_arch<%s>(int syscall) {\n"
@@ -185,9 +185,11 @@ generators_for = {
     "SyscallEnumsX86": lambda f: write_syscall_enum(f, "x86"),
     "SyscallEnumsX64": lambda f: write_syscall_enum(f, "x64"),
     "SyscallEnumsGeneric": lambda f: write_syscall_enum(f, "generic"),
+    "SyscallEnumsPPC64": lambda f: write_syscall_enum(f, "ppc64"),
     "SyscallEnumsForTestsX86": lambda f: write_syscall_enum_for_tests(f, "x86"),
     "SyscallEnumsForTestsX64": lambda f: write_syscall_enum_for_tests(f, "x64"),
     "SyscallEnumsForTestsGeneric": lambda f: write_syscall_enum_for_tests(f, "generic"),
+    "SyscallEnumsForTestsPPC64": lambda f: write_syscall_enum_for_tests(f, "ppc64"),
     "SyscallnameArch": write_syscallname_arch,
     "SyscallRecordCase": write_syscall_record_cases,
     "SyscallHelperFunctions": write_syscall_helper_functions,

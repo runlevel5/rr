@@ -111,6 +111,7 @@ TargetDescription::TargetDescription(rr::SupportedArch arch,
     case rr::ppc64le:
       target_features.push_back(TargetFeature::Core);
       target_features.push_back(TargetFeature::FPU);
+      target_features.push_back(TargetFeature::Linux);
       break;
   }
 

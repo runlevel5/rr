@@ -163,7 +163,7 @@ CFI_ENDPROC
 PAGE_ALIGN
 
 /* PPC64LE vDSO stubs use __kernel_ prefix like the real kernel vDSO.
-   Uses generic syscall numbers (same as aarch64).
+   Uses PPC64 native syscall numbers (NOT generic table).
    PPC64LE syscall convention: r0=syscallno, r3-r8=args, sc instruction. */
 #define SYSCALL(which)          \
         li      0, which;       \
@@ -171,16 +171,16 @@ PAGE_ALIGN
         blr
 
 STARTPROC_GLOBAL(__kernel_clock_getres)
-SYSCALL(114)
+SYSCALL(247)
 CFI_ENDPROC
 STARTPROC_GLOBAL(__kernel_rt_sigreturn)
-SYSCALL(139)
+SYSCALL(172)
 CFI_ENDPROC
 STARTPROC_GLOBAL(__kernel_gettimeofday)
-SYSCALL(169)
+SYSCALL(78)
 CFI_ENDPROC
 STARTPROC_GLOBAL(__kernel_clock_gettime)
-SYSCALL(113)
+SYSCALL(246)
 CFI_ENDPROC
 STARTPROC_GLOBAL(__kernel_get_tbfreq)
 /* get_tbfreq is a PPC64-specific vDSO call; just return 0 */

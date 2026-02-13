@@ -1160,7 +1160,9 @@ static void __attribute__((constructor)) init_process(void) {
   extern RR_HIDDEN void _syscall_hook_trampoline_raw(void);
   struct syscall_patch_hook syscall_patch_hooks[] = {
     /* sc instruction in little-endian: 0x44000002 -> bytes 0x02, 0x00, 0x00, 0x44 */
-    { 0, 4, { 0x02, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw }
+    { 0, 4, { 0x02, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw },
+    /* scv 0 instruction in little-endian: 0x44000001 -> bytes 0x01, 0x00, 0x00, 0x44 */
+    { 0, 4, { 0x01, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw }
   };
 #endif
 

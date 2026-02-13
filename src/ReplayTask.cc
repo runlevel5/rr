@@ -127,6 +127,18 @@ void ReplayTask::validate_regs(uint32_t flags) {
 
   /* TODO: add perf counter validations (hw int, page faults, insts) */
   Registers::Comparison comparison = regs().compare_with(rec_regs);
+  if (comparison.mismatch_count && regs().arch() == ppc64le) {
+    LOG(warn) << "validate_regs: mismatch at time " << current_frame_time()
+              << " event=" << current_trace_frame().event();
+    LOG(warn) << "validate_regs: replay gpr9=" << HEX(regs().ppc64le_gpr(9))
+              << " gpr10=" << HEX(regs().ppc64le_gpr(10))
+              << " gpr12=" << HEX(regs().ppc64le_gpr(12))
+              << " ctr=" << HEX(regs().ppc64le_ctr());
+    LOG(warn) << "validate_regs: rec    gpr9=" << HEX(rec_regs.ppc64le_gpr(9))
+              << " gpr10=" << HEX(rec_regs.ppc64le_gpr(10))
+              << " gpr12=" << HEX(rec_regs.ppc64le_gpr(12))
+              << " ctr=" << HEX(rec_regs.ppc64le_ctr());
+  }
   ASSERT(this, !comparison.mismatch_count) << "Mismatched registers, replay vs rec: "
       << comparison;
 }

@@ -1775,6 +1775,27 @@ bool Task::flush_regs() {
 #elif defined(__powerpc64__)
     if (ptrace_if_stopped(PTRACE_SETREGSET, NT_PRSTATUS, &ptrace_regs)) {
       registers_dirty = false;
+      // Readback verification: check if kernel accepted our values
+      PPC64LEArch::user_regs_struct readback;
+      struct iovec readback_iov = { &readback, sizeof(readback) };
+      if (ptrace_if_stopped(PTRACE_GETREGSET, NT_PRSTATUS, &readback_iov)) {
+        if (readback.gpr[9] != registers.ppc64le_gpr(9) ||
+            readback.gpr[10] != registers.ppc64le_gpr(10) ||
+            readback.gpr[12] != registers.ppc64le_gpr(12) ||
+            readback.ctr != registers.ppc64le_ctr()) {
+          LOG(warn) << "flush_regs READBACK MISMATCH for tid " << tid
+                    << ": set gpr9=" << HEX(registers.ppc64le_gpr(9))
+                    << " got=" << HEX(readback.gpr[9])
+                    << " set gpr10=" << HEX(registers.ppc64le_gpr(10))
+                    << " got=" << HEX(readback.gpr[10])
+                    << " set gpr12=" << HEX(registers.ppc64le_gpr(12))
+                    << " got=" << HEX(readback.gpr[12])
+                    << " set ctr=" << HEX(registers.ppc64le_ctr())
+                    << " got=" << HEX(readback.ctr);
+        }
+      }
+    } else {
+      LOG(warn) << "flush_regs: PTRACE_SETREGSET FAILED for tid " << tid;
     }
 #else
     #error "Unknown architecture"
@@ -2287,6 +2308,17 @@ void Task::canonicalize_regs(SupportedArch syscall_arch) {
     // nondeterministic. Cover that up by setting EFLAGS to reasonable values
     // now.
     registers_dirty |= registers.set_flags(0x246);
+  } else if (registers.arch() == ppc64le) {
+    // Normalize sc (trap=0xc00) return convention to match scv/x86.
+    // sc returns: positive errno in gpr[3], CR0.SO (bit 28 of ccr) set.
+    // scv returns: negative errno in gpr[3], no CR0.SO.
+    // We normalize everything to negative errno convention.
+    if (registers.ppc64le_trap() == 0xc00 &&
+        (registers.ppc64le_ccr() & 0x10000000)) {
+      registers.set_syscall_result(-(intptr_t)registers.syscall_result());
+      registers.set_ppc64le_ccr(registers.ppc64le_ccr() & ~(uintptr_t)0x10000000);
+      registers_dirty = true;
+    }
   }
 }
 
@@ -3479,10 +3511,23 @@ bool Task::ptrace_if_stopped(int request, remote_ptr<void> addr, void* data) {
 
 SupportedArch Task::detect_syscall_arch() {
   SupportedArch syscall_arch;
+  auto ptr = regs().ip().decrement_by_syscall_insn_length(arch());
   bool ok = get_syscall_instruction_arch(
-      this, regs().ip().decrement_by_syscall_insn_length(arch()),
+      this, ptr,
       &syscall_arch);
-  ASSERT(this, ok);
+  if (!ok) {
+    uint8_t insn_buf[4] = {};
+    read_bytes_fallible(ptr.to_data_ptr<void>(), sizeof(insn_buf), insn_buf);
+    ASSERT(this, ok)
+        << "detect_syscall_arch failed at ip=" << regs().ip()
+        << " ptr=" << ptr
+        << " insn_bytes=" << std::hex
+        << (int)insn_buf[0] << " " << (int)insn_buf[1] << " "
+        << (int)insn_buf[2] << " " << (int)insn_buf[3] << std::dec
+        << " syscallno=" << regs().syscallno()
+        << " stop_sig=" << stop_sig()
+        << " ptrace_event=" << ptrace_event();
+  }
   return syscall_arch;
 }
 
@@ -4526,6 +4571,19 @@ void Task::apply_syscall_entry_regs()
     ticks_at_last_syscall_entry = tick_count();
     ip_at_last_syscall_entry = registers.ip();
     last_syscall_entry_recorded = false;
+  } else if (arch() == ppc64le) {
+    // PPC64LE: The kernel provides orig_gpr3 in pt_regs (like x86's orig_rax).
+    // We only need to manually track orig_syscallno since there's no kernel-
+    // provided orig_gpr0.
+    registers.set_original_syscallno(registers.syscallno());
+    // At the PTRACE_SYSCALL entry stop (after a SECCOMP stop), the kernel may
+    // have clobbered gpr[3] to -ENOSYS. Restore it from orig_gpr3 so that
+    // rr always sees the original arg1 in gpr[3], matching what aarch64 does
+    // (where the kernel never clobbers x[0]).
+    registers.set_arg1(registers.orig_arg1());
+    ticks_at_last_syscall_entry = tick_count();
+    ip_at_last_syscall_entry = registers.ip();
+    last_syscall_entry_recorded = false;
   }
 }
 
@@ -4555,9 +4613,9 @@ bool Task::move_to_signal_stop()
    * don't want it delivered to the task for real.
    */
   auto old_ip = ip();
-  if (arch() == aarch64 && session().is_recording() && status().is_syscall() &&
+  if ((arch() == aarch64 || arch() == ppc64le) && session().is_recording() && status().is_syscall() &&
       static_cast<RecordTask*>(this)->at_may_restart_syscall()) {
-    // On aarch64, single step of an aborted syscall
+    // On aarch64/ppc64le, single step of an aborted syscall
     // will cause us to move to before the syscall instruction
     old_ip = old_ip.decrement_by_syscall_insn_length(arch());
   }

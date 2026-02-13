@@ -254,6 +254,16 @@ _raw_syscall:
         mtctr   12
         bctrl
 
+        /* Convert sc return convention to negative errno convention:
+           sc sets CR0.SO on error and puts positive errno in r3.
+           We need negative errno (like scv and x86) for C code to work.
+           Check CR0.SO (bit 3 of CR field 0) and negate r3 if set.
+           Also clear CR0.SO so it doesn't confuse callers. */
+        bf      3, 1f           /* Branch if CR0.SO is NOT set (no error) */
+        neg     3, 3            /* r3 = -r3 (convert positive errno to negative) */
+        crclr   3               /* Clear CR0.SO bit */
+1:
+
         /* Restore TOC pointer (may have been clobbered by inter-module call) */
         ld      2, 112+24(1)    /* TOC save slot in caller's frame */
 

@@ -494,6 +494,71 @@ static void process_execve(ReplayTask* t, const TraceFrame& trace_frame,
   // Now it's safe to save the auxv data
   t->vm()->save_auxv(t);
 
+  // Restore all registers from the trace to match the recorded exec exit
+  // state. The stub exec + AutoRemoteSyscalls may have left volatile registers
+  // (e.g., gpr[9-12], ctr on PPC64LE) in different states than the original
+  // program's exec.
+  t->set_regs(trace_frame.regs());
+  t->set_extra_regs(trace_frame.extra_regs());
+
+  if (trace_frame.regs().arch() == ppc64le) {
+    // Debug: scan auxv for AT_SYSINFO_EHDR and dump rr page / vDSO mapping info
+    auto sp_val = trace_frame.regs().sp().as_int();
+    // PPC64LE stack layout: argc, argv[0..argc-1], NULL, envp[0..], NULL, auxv pairs...
+    // Read argc
+    uint64_t argc = 0;
+    t->read_bytes_fallible(remote_ptr<uint8_t>(sp_val), 8, (uint8_t*)&argc);
+    LOG(warn) << "process_execve: argc=" << argc;
+    // Skip argc + argv pointers + NULL
+    uint64_t auxv_scan = sp_val + 8 + (argc + 1) * 8;
+    // Skip env pointers until NULL
+    while (true) {
+      uint64_t env_ptr = 0;
+      t->read_bytes_fallible(remote_ptr<uint8_t>(auxv_scan), 8, (uint8_t*)&env_ptr);
+      auxv_scan += 8;
+      if (env_ptr == 0) break;
+    }
+    // Now at auxv. Scan for AT_SYSINFO_EHDR (33) and AT_ENTRY (9)
+    LOG(warn) << "process_execve: auxv starts at " << HEX(auxv_scan);
+    for (int i = 0; i < 40; i++) {
+      uint64_t key = 0, val = 0;
+      t->read_bytes_fallible(remote_ptr<uint8_t>(auxv_scan + i*16), 8, (uint8_t*)&key);
+      t->read_bytes_fallible(remote_ptr<uint8_t>(auxv_scan + i*16 + 8), 8, (uint8_t*)&val);
+      if (key == 33) { // AT_SYSINFO_EHDR
+        LOG(warn) << "process_execve: AT_SYSINFO_EHDR = " << HEX(val);
+        // Read first 64 bytes of the vDSO / rr fake page
+        uint8_t vdso_bytes[64];
+        ssize_t nr = t->read_bytes_fallible(remote_ptr<uint8_t>(val), 64, vdso_bytes);
+        if (nr > 0) {
+          LOG(warn) << "process_execve: content at AT_SYSINFO_EHDR:";
+          for (int j = 0; j < std::min(nr, (ssize_t)64); j += 8) {
+            uint64_t v;
+            memcpy(&v, &vdso_bytes[j], 8);
+            LOG(warn) << "  +" << j << ": " << HEX(v);
+          }
+        } else {
+          LOG(warn) << "process_execve: CANNOT READ AT_SYSINFO_EHDR address " << HEX(val);
+        }
+      }
+      if (key == 9) { // AT_ENTRY
+        LOG(warn) << "process_execve: AT_ENTRY = " << HEX(val);
+      }
+      if (key == 0) break; // AT_NULL
+    }
+    // Also check the rr page at 0x70000000
+    uint8_t rr_bytes[32];
+    ssize_t nr = t->read_bytes_fallible(remote_ptr<uint8_t>(0x70000000), 32, rr_bytes);
+    LOG(warn) << "process_execve: rr page at 0x70000000 readable=" << (nr > 0 ? "yes" : "no");
+    // Check the fake vDSO area (should be at 0x70000000 - 3*0x10000 = 0x6FFD0000)
+    nr = t->read_bytes_fallible(remote_ptr<uint8_t>(0x6FFD0000), 32, rr_bytes);
+    LOG(warn) << "process_execve: fake vDSO at 0x6FFD0000 readable=" << (nr > 0 ? "yes" : "no");
+    // Dump the memory map
+    LOG(warn) << "process_execve: memory maps:";
+    for (const auto& m : t->vm()->maps()) {
+      LOG(warn) << "  " << m.map.str();
+    }
+  }
+
   // Notify outer rr if there is one. We're assuming here that our
   // rr is the same version as the outer rr, or at least is using
   // the same syscall numbers. The inner rr could be replaying

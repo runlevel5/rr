@@ -933,6 +933,7 @@ static bool arch_watch_fires_before_instr(SupportedArch arch) {
     case x86_64:
       return false;
     case aarch64:
+    case ppc64le:
       return true;
     default:
       FATAL() << "Unknown architecture";

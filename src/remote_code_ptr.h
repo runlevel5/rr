@@ -55,6 +55,9 @@ public:
       case aarch64:
         // On aarch64 executed breakpoint instructions do not increment the pc
         return *this;
+      case ppc64le:
+        // On ppc64le executed trap instructions do not increment the pc
+        return *this;
       default:
         DEBUG_ASSERT(0 && "Unknown architecture");
         __builtin_unreachable();
@@ -67,6 +70,9 @@ public:
         return *this;
       case aarch64:
         // On aarch64 executed breakpoint instructions do not increment the pc
+        return increment_by_bkpt_insn_length(arch);
+      case ppc64le:
+        // On ppc64le executed trap instructions do not increment the pc
         return increment_by_bkpt_insn_length(arch);
       default:
         DEBUG_ASSERT(0 && "Unknown architecture");

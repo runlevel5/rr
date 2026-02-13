@@ -795,13 +795,11 @@ void Registers::emulate_syscall_entry() {
    * On x86, this happens unconditionally for every syscall, but there the
    * result isn't shared with arg1, and we usually don't care because we have
    * access to original_syscallno.
+   * On PPC64LE, the kernel may clobber gpr[3] with -ENOSYS, but rr normalizes
+   * it by restoring gpr[3] from orig_gpr3 in apply_syscall_entry_regs. So for
+   * replay we should NOT set -ENOSYS — gpr[3] keeps the original arg1 value.
    */
   if (is_x86ish(arch()) || (arch() == aarch64 && syscallno() == -1)) {
-    set_syscall_result(-ENOSYS);
-  }
-  // PPC64LE: The kernel applies -ENOSYS before ptrace entry stop for
-  // all syscalls (like x86), since r3 is both the first arg and result.
-  if (arch() == ppc64le) {
     set_syscall_result(-ENOSYS);
   }
 }

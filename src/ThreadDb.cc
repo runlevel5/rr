@@ -141,6 +141,11 @@ ps_err_e ps_get_thread_area(const struct ps_prochandle* h, lwpid_t rec_tid,
     }
     *base = reinterpret_cast<psaddr_t>(result - val);
     return PS_OK;
+  } else if (task->arch() == ppc64le) {
+    // On PPC64LE, GPR13 is the thread pointer (TLS base).
+    uintptr_t result = task->regs().ppc64le_gpr(13);
+    *base = reinterpret_cast<psaddr_t>(result - val);
+    return PS_OK;
   } else {
     LOG(error) << "Unknown architecture in ThreadDb";
     return PS_ERR;

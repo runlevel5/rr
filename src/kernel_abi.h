@@ -2702,11 +2702,15 @@ struct PPC64LEArch : public GenericArch<SupportedArch::ppc64le, WordSize64Defs> 
   static const SelectCallingSemantics select_semantics =
       SelectRegisterArguments;
 
-  // PPC64LE uses the generic/asm-generic syscall table (like aarch64)
-#include "SyscallEnumsGeneric.generated"
+  // PPC64LE uses its own syscall table (not the generic table)
+#include "SyscallEnumsPPC64.generated"
 
   // Architecture specific ptrace commands
   // These match the kernel's values from arch/powerpc/include/uapi/asm/ptrace.h
+  static const int PTRACE_GETREGS = 12;
+  static const int PTRACE_SETREGS = 13;
+  static const int PTRACE_GETFPREGS = 14;
+  static const int PTRACE_SETFPREGS = 15;
   static const int PTRACE_SYSEMU = 0x1d;
   static const int PTRACE_SYSEMU_SINGLESTEP = 0x1e;
 

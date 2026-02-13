@@ -136,6 +136,11 @@ static const uint8_t syscall_insn[] = { 0x0f, 0x05 };
 static const uint8_t svc0_insn[] = { 0x1, 0x0, 0x0, 0xd4 };
 // PPC64LE: sc instruction (opcode 0x44000002) in little-endian byte order
 static const uint8_t sc_insn[] = { 0x02, 0x00, 0x00, 0x44 };
+// PPC64LE: scv 0 instruction (opcode 0x44000001) in little-endian byte order
+// scv (System Call Vectored) is used by glibc on POWER9+ for faster syscalls.
+// It uses negative errno return values (like x86_64 syscall), unlike sc which
+// uses positive errno + CR0.SO bit.
+static const uint8_t scv_insn[] = { 0x01, 0x00, 0x00, 0x44 };
 
 bool get_syscall_instruction_arch(Task* t, remote_code_ptr ptr,
                                   SupportedArch* arch,
@@ -200,7 +205,8 @@ bool get_syscall_instruction_arch(Task* t, remote_code_ptr ptr,
       return memcmp(code.data(), svc0_insn, sizeof(svc0_insn)) == 0;
     case ppc64le:
       *arch = ppc64le;
-      return memcmp(code.data(), sc_insn, sizeof(sc_insn)) == 0;
+      return memcmp(code.data(), sc_insn, sizeof(sc_insn)) == 0 ||
+             memcmp(code.data(), scv_insn, sizeof(scv_insn)) == 0;
     default:
       return false;
   }

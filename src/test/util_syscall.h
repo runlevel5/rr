@@ -12,7 +12,7 @@
 #elif defined(__aarch64__)
 #include "SyscallEnumsForTestsGeneric.generated"
 #elif defined(__powerpc64__)
-#include "SyscallEnumsForTestsGeneric.generated"
+#include "SyscallEnumsForTestsPPC64.generated"
 #else
 #error Unknown architecture
 #endif

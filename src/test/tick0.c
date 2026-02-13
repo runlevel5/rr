@@ -13,10 +13,14 @@ const char exit_msg[] = "EXIT-SUCCESS\n";
 #define SYS_write 4
 #define SYS_exit 1
 #define SYS_getpid 20
-#elif defined(__aarch64__) || defined(__powerpc64__)
+#elif defined(__aarch64__)
 #define SYS_write 64
 #define SYS_exit 93
 #define SYS_getpid 172
+#elif defined(__powerpc64__)
+#define SYS_write 4
+#define SYS_exit 1
+#define SYS_getpid 20
 #else
 #error define syscall numbers here
 #endif

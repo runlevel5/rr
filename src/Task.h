@@ -363,7 +363,7 @@ public:
    */
   bool is_in_untraced_syscall() {
     const AddressSpace::SyscallType *t;
-    if (arch() == aarch64 && stop_sig() > 0) {
+    if ((arch() == aarch64 || arch() == ppc64le) && stop_sig() > 0) {
       // On aarch64 we can't distinguish untraced syscall entry and exit
       // when a signal happened
       t = AddressSpace::rr_page_syscall_from_entry_point(arch(), ip());
