@@ -71,6 +71,7 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include "kernel_supplement.h"
 #include <syscall.h>
 #include <sysexits.h>
 #include <sys/mman.h>
@@ -794,6 +795,7 @@ static int open_desched_event_counter(pid_t tid) {
   return fd;
 }
 
+
 /**
  * Initialize thread-local buffering state, if enabled and not already
  * initialized.
@@ -808,7 +810,10 @@ static void init_thread(void) {
   thread_locals->thread_inited = 1;
 
   /* Do not do any syscall buffering in a DiversionSession! */
-  if (!buffer_enabled || globals.in_diversion) {
+  if (!buffer_enabled) {
+    return;
+  }
+  if (globals.in_diversion) {
     return;
   }
 
@@ -1158,11 +1163,12 @@ static void __attribute__((constructor)) init_process(void) {
   };
 #elif defined(__powerpc64__)
   extern RR_HIDDEN void _syscall_hook_trampoline_raw(void);
+  extern RR_HIDDEN void _syscall_hook_trampoline_raw_scv(void);
   struct syscall_patch_hook syscall_patch_hooks[] = {
     /* sc instruction in little-endian: 0x44000002 -> bytes 0x02, 0x00, 0x00, 0x44 */
     { 0, 4, { 0x02, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw },
     /* scv 0 instruction in little-endian: 0x44000001 -> bytes 0x01, 0x00, 0x00, 0x44 */
-    { 0, 4, { 0x01, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw }
+    { 0, 4, { 0x01, 0x00, 0x00, 0x44 }, (uintptr_t)_syscall_hook_trampoline_raw_scv }
   };
 #endif
 
@@ -1365,6 +1371,13 @@ static void disarm_desched_event(void) {
  * the |int| arguments below are passed in the wrong order.) */
 enum { MAY_BLOCK = -1, WONT_BLOCK = -2 };
 
+#if defined(__powerpc64__)
+static inline int is_restart_syscall_error(long ret) {
+  return ret == -ERESTARTSYS || ret == -ERESTARTNOINTR ||
+         ret == -ERESTARTNOHAND || ret == -ERESTART_RESTARTBLOCK;
+}
+#endif
+
 static int fd_write_blocks(int fd) {
   if (!globals.fdt_uniform) {
     // If we're not uniform, it is possible for this fd to be untraced in one
@@ -1556,6 +1569,12 @@ static long commit_raw_syscall(int syscallno, void* record_end, long ret) {
   struct syscallbuf_record* rec = record_start;
   struct syscallbuf_hdr* hdr = buffer_hdr();
   int call_breakpoint = 0;
+
+#if defined(__powerpc64__)
+  if (rec->desched && is_restart_syscall_error(ret)) {
+    hdr->abort_commit = 1;
+  }
+#endif
 
   assert(record_end >= record_start);
   rec->size = record_end - record_start;

@@ -1819,6 +1819,15 @@ static Switchable prepare_ioctl(RecordTask* t,
       syscall_state.reg_parameter<int>(3);
       return PREVENT_SWITCH;
 
+    case TIOCGWINSZ:
+      syscall_state.reg_parameter<typename Arch::winsize>(3);
+      return PREVENT_SWITCH;
+
+    case TIOCGPGRP:
+    case TIOCGSID:
+      syscall_state.reg_parameter<typename Arch::pid_t>(3);
+      return PREVENT_SWITCH;
+
     case BLKROGET:
     case BLKIOMIN:
     case BLKIOOPT:
@@ -1849,15 +1858,6 @@ static Switchable prepare_ioctl(RecordTask* t,
     case BLKRESETZONE:
     case BLKFINISHZONE:
       syscall_state.reg_parameter<typename Arch::signed_long>(3);
-      return PREVENT_SWITCH;
-
-    case TIOCGWINSZ:
-      syscall_state.reg_parameter<typename Arch::winsize>(3);
-      return PREVENT_SWITCH;
-
-    case TIOCGPGRP:
-    case TIOCGSID:
-      syscall_state.reg_parameter<typename Arch::pid_t>(3);
       return PREVENT_SWITCH;
 
     case TIOCGSERIAL:
@@ -1929,35 +1929,39 @@ static Switchable prepare_ioctl(RecordTask* t,
    * USBDEVFS ioctls seem to be mostly backwards in their interpretation of the
    * read/write bits :-(.
    */
-  if (!(_IOC_READ & dir)) {
+   if (!(_IOC_READ & dir)) {
     switch (IOCTL_MASK_SIZE(request)) {
       // Order by value
-      // Older ioctls don't use IOC macros at all, so don't mask size for them
-      case TCSETS:
-      case TCSETSW:
-      case TCSETSF:
-      case TCSETA:
-      case TCSETAW:
-      case TCSETAF:
+      // On non-x86 architectures, ioctls like TCSETS use _IOC() encoding
+      // and the size field may differ between kernel and glibc structs.
+      // Using IOCTL_MASK_SIZE() on the case constants ensures we match
+      // regardless of the encoded size. On x86, these ioctls don't use
+      // _IOC() encoding, so IOCTL_MASK_SIZE() is a no-op for them.
+      case IOCTL_MASK_SIZE(TCSETS):
+      case IOCTL_MASK_SIZE(TCSETSW):
+      case IOCTL_MASK_SIZE(TCSETSF):
+      case IOCTL_MASK_SIZE(TCSETA):
+      case IOCTL_MASK_SIZE(TCSETAW):
+      case IOCTL_MASK_SIZE(TCSETAF):
       case TIOCSLCKTRMIOS:
-      case TCSBRK:
+      case IOCTL_MASK_SIZE(TCSBRK):
       case TCSBRKP:
       case TIOCSBRK:
       case TIOCCBRK:
-      case TCXONC:
-      case TCFLSH:
+      case IOCTL_MASK_SIZE(TCXONC):
+      case IOCTL_MASK_SIZE(TCFLSH):
       case TIOCEXCL:
       case TIOCNXCL:
       case TIOCSCTTY:
       case TIOCNOTTY:
-      case TIOCSPGRP:
+      case IOCTL_MASK_SIZE(TIOCSPGRP):
       case TIOCSTI:
-      case TIOCSWINSZ:
+      case IOCTL_MASK_SIZE(TIOCSWINSZ):
       // No test for TIOCCONS because if run as root it would do bad things
       case TIOCCONS:
       case TIOCPKT:
-      case FIONBIO:
-      case FIOASYNC:
+      case IOCTL_MASK_SIZE(FIONBIO):
+      case IOCTL_MASK_SIZE(FIOASYNC):
       case TIOCSETD:
       case IOCTL_MASK_SIZE(TIOCSPTLCK):
       case IOCTL_MASK_SIZE(TIOCGPTPEER):
@@ -2007,7 +2011,8 @@ static Switchable prepare_ioctl(RecordTask* t,
     }
 
     switch (type) {
-      case 0x54: // TIO*
+      case 0x54: // TIO* (irregular, no _IOC() encoding)
+      case 0x74: // terminal ioctls with _IOC() encoding (ppc64le, aarch64)
       case 0x89: // SIO*
       case 0x8B: // SIO* wireless interface ioctls
         // These ioctls are known to be irregular and don't usually have the
@@ -2126,6 +2131,20 @@ static Switchable prepare_ioctl(RecordTask* t,
 #ifdef TCGETS2
     case IOCTL_MASK_SIZE(TCGETS2):
 #endif
+    // On ppc64le (and other non-x86 architectures), terminal ioctls like
+    // TCGETS use _IOC() encoding with size bits. The kernel's struct termios
+    // may differ in size from glibc's, so the ioctl number from the tracee
+    // may not match the compile-time constant. We handle these via
+    // IOCTL_MASK_SIZE to match regardless of the encoded size.
+    // On x86, these ioctls don't use _IOC() encoding and are handled in the
+    // "irregular" switch above; IOCTL_MASK_SIZE is a no-op for them but they
+    // won't reach here because they'll match there first.
+    case IOCTL_MASK_SIZE(TCGETS):
+    case IOCTL_MASK_SIZE(TCGETA):
+    case IOCTL_MASK_SIZE(TIOCGWINSZ):
+    case IOCTL_MASK_SIZE(TIOCGPGRP):
+    case IOCTL_MASK_SIZE(TIOCINQ):
+    case IOCTL_MASK_SIZE(TIOCOUTQ):
       syscall_state.reg_parameter(3, size);
       return PREVENT_SWITCH;
 
@@ -3067,7 +3086,8 @@ static Switchable prepare_ptrace(RecordTask* t,
     case PTRACE_SINGLESTEP:
     case Arch::PTRACE_SYSEMU:
     case Arch::PTRACE_SYSEMU_SINGLESTEP:
-    case PTRACE_CONT: {
+    case PTRACE_CONT:
+    case PTRACE_LISTEN: {
       RecordTask* tracee = verify_ptrace_target(t, syscall_state, tid);
       // If the tracer wants to observe syscall entries, we can't use the
       // syscallbuf, because the tracer may want to change syscall numbers
@@ -3082,7 +3102,8 @@ static Switchable prepare_ptrace(RecordTask* t,
           syscall_state.emulate_result(-EIO);
           break;
         }
-        tracee->set_syscallbuf_locked(command != PTRACE_CONT);
+        bool lock_syscallbuf = command != PTRACE_CONT && command != PTRACE_LISTEN;
+        tracee->set_syscallbuf_locked(lock_syscallbuf);
         prepare_ptrace_cont(tracee, t->regs().arg4(), command);
         syscall_state.emulate_result(0);
       }
@@ -4315,6 +4336,15 @@ static Switchable rec_prepare_syscall_arch(RecordTask* t,
       return ALLOW_SWITCH;
     }
 
+    // PPC64-specific: recv() exists as a direct syscall (not socketcall).
+    // Like recvfrom() but without src_addr/addrlen params.
+    case Arch::recv: {
+      syscall_state.reg_parameter(
+          2,
+          ParamSize::from_syscall_result<typename Arch::ssize_t>(regs.arg3()));
+      return ALLOW_SWITCH;
+    }
+
     case Arch::recvmsg: {
       auto msgp = syscall_state.reg_parameter<typename Arch::msghdr>(2, IN_OUT);
       prepare_recvmsg<Arch>(
@@ -4341,6 +4371,15 @@ static Switchable rec_prepare_syscall_arch(RecordTask* t,
     }
 
     case Arch::sendto:
+      if (!((unsigned int)regs.arg4() & MSG_DONTWAIT)) {
+        return ALLOW_SWITCH;
+      }
+      return PREVENT_SWITCH;
+
+    // PPC64-specific: send() exists as a direct syscall (not socketcall).
+    // Like sendto() but without dest_addr/addrlen params.
+    // send(fd, buf, len, flags) — flags is arg4.
+    case Arch::send:
       if (!((unsigned int)regs.arg4() & MSG_DONTWAIT)) {
         return ALLOW_SWITCH;
       }
