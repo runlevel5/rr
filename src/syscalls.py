@@ -16,7 +16,7 @@ class BaseSyscall(object):
             generic = all
             if ppc64 is None:
                 ppc64 = all
-        assert x86 or x64  # Must exist on one architecture.
+        assert x86 or x64 or ppc64  # Must exist on one architecture.
         self.x86 = x86
         self.x64 = x64
         self.generic = generic
@@ -1470,6 +1470,7 @@ mq_getsetattr = EmulatedSyscall(
 )
 
 kexec_load = UnsupportedSyscall(x86=283, x64=246, generic=104, ppc64=268)
+kexec_file_load = UnsupportedSyscall(x64=320, generic=294, ppc64=382)
 
 #  int waitid(idtype_t idtype, id_t id, siginfo_t *infop, int options);
 #
@@ -1867,6 +1868,9 @@ setxattrat = UnsupportedSyscall(all=463)
 getxattrat = UnsupportedSyscall(all=464)
 listxattrat = UnsupportedSyscall(all=465)
 removexattrat = UnsupportedSyscall(all=466)
+open_tree_attr = UnsupportedSyscall(all=467)
+file_getattr = UnsupportedSyscall(all=468)
+file_setattr = UnsupportedSyscall(all=469)
 
 # restart_syscall is a little special.
 restart_syscall = RestartSyscall(x86=0, x64=219, generic=128, ppc64=0)
@@ -1910,6 +1914,10 @@ socketpair = EmulatedSyscall(x86=360, x64=53, generic=199, arg4="int[2]", ppc64=
 setsockopt = IrregularEmulatedSyscall(x86=366, x64=54, generic=208, ppc64=339)
 getsockopt = IrregularEmulatedSyscall(x86=365, x64=55, generic=209, ppc64=340)
 accept4 = IrregularEmulatedSyscall(x86=364, x64=288, generic=242, ppc64=344)
+# PPC64-specific: send() and recv() exist as direct syscalls on PPC64 (not just
+# socketcall sub-commands). On other archs, userspace uses sendto/recvfrom instead.
+send = IrregularEmulatedSyscall(ppc64=334)
+recv = IrregularEmulatedSyscall(ppc64=336)
 
 # These syscalls also appear under `ipc` on x86.
 shmget = EmulatedSyscall(x64=29, x86=395, generic=194, ppc64=395)
@@ -1930,6 +1938,20 @@ tuxcall = InvalidSyscall(x64=184, ppc64=225)
 security = InvalidSyscall(x64=185)
 epoll_ctl_old = UnsupportedSyscall(x64=214)
 epoll_wait_old = UnsupportedSyscall(x64=215)
+
+# PPC64-specific syscalls that don't exist on other architectures.
+ppc_break = InvalidSyscall(ppc64=17)
+pciconfig_read = UnsupportedSyscall(ppc64=198)
+pciconfig_write = UnsupportedSyscall(ppc64=199)
+pciconfig_iobase = UnsupportedSyscall(ppc64=200)
+multiplexer = InvalidSyscall(ppc64=201)
+swapcontext = UnsupportedSyscall(ppc64=249)
+rtas = UnsupportedSyscall(ppc64=255)
+sys_debug_setcontext = UnsupportedSyscall(ppc64=256)
+spu_run = UnsupportedSyscall(ppc64=278)
+spu_create = UnsupportedSyscall(ppc64=279)
+subpage_prot = UnsupportedSyscall(ppc64=310)
+switch_endian = UnsupportedSyscall(ppc64=363)
 
 
 def _syscalls():

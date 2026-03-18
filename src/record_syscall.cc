@@ -7519,7 +7519,12 @@ static void rec_process_syscall_arch(RecordTask* t,
         typename Arch::unsigned_word original_syscallno;
       };
       Registers r = t->regs();
-      auto params_ptr = r.sp() + sizeof(typename Arch::unsigned_word);
+      // On x86/aarch64, _raw_syscall pushes the extra params just above sp
+      // (at sp + sizeof(word)). On ppc64le, _raw_syscall stores them in the
+      // ELFv2 parameter save area at sp + 32 within its stack frame.
+      size_t params_offset = (Arch::arch() == ppc64le) ? 32
+                             : sizeof(typename Arch::unsigned_word);
+      auto params_ptr = r.sp() + params_offset;
       auto params = t->read_mem(params_ptr.cast<rrcall_params>());
       r.set_syscall_result((uintptr_t)params.result);
       r.set_original_syscallno((intptr_t)params.original_syscallno);

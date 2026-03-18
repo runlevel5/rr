@@ -698,6 +698,9 @@ public:
     DEBUG_ASSERT(monkeypatch_state);
     return *monkeypatch_state;
   }
+  bool has_monkeypatcher() const {
+    return monkeypatch_state != nullptr;
+  }
 
   void at_preload_init(Task* t);
 

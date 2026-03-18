@@ -2309,15 +2309,74 @@ void Task::canonicalize_regs(SupportedArch syscall_arch) {
     // now.
     registers_dirty |= registers.set_flags(0x246);
   } else if (registers.arch() == ppc64le) {
+    // The PPC64LE kernel zeroes volatile registers in the pt_regs frame on
+    // syscall entry. See arch/powerpc/kernel/interrupt_64.S:
+    //   system_call_common / system_call_vectored entry code stores 0 for
+    //   GPR9-12, CTR, and XER in the saved pt_regs.
+    // When rr uses a breakpoint to catch the syscall instruction (the
+    // "breakpoint optimization" in ReplaySession::enter_syscall), the task
+    // is stopped BEFORE the kernel processes the syscall entry, so these
+    // registers still hold whatever userspace left in them. We must zero
+    // them here to match what the kernel would store, just as x86_64
+    // canonicalize_regs handles R11/RCX clobbering by the syscall insn.
+    //
+    // NOTE: We only do this during replay, not recording. During recording
+    // the kernel has already zeroed these in pt_regs by the time we read them.
+    // Zeroing and writing them back during recording is harmless but
+    // unnecessary (and we want to avoid touching the tracee registers
+    // when not needed).
+    if (session().is_replaying()) {
+      registers_dirty |= registers.set_ppc64le_gpr(9, 0);
+      registers_dirty |= registers.set_ppc64le_gpr(10, 0);
+      registers_dirty |= registers.set_ppc64le_gpr(11, 0);
+      registers_dirty |= registers.set_ppc64le_gpr(12, 0);
+      registers_dirty |= registers.set_ppc64le_ctr(0);
+      registers_dirty |= registers.set_ppc64le_xer(0);
+
+      // The kernel's system_call_common (sc entry path) clears CR0.SO
+      // before saving CCR to pt_regs:
+      //   rldimi r12,r11,28,(63-28)  /* clears bit 28 = CR0.SO */
+      // This is the error indication on return: CR0.SO is cleared on
+      // entry and set on return if the syscall failed.
+      // When rr uses a breakpoint (trap=0x700) instead of letting sc
+      // execute, the kernel never runs system_call_common, so CR0.SO
+      // retains its userspace value. We must clear it to match what the
+      // kernel would have stored.
+      // Note: the scv path (system_call_vectored) does NOT clear CR0.SO
+      // on entry — it saves CCR unmodified.
+      uintptr_t ccr = registers.ppc64le_ccr();
+      if (ccr & 0x10000000) {
+        registers.set_ppc64le_ccr(ccr & ~(uintptr_t)0x10000000);
+        registers_dirty = true;
+      }
+    }
+
     // Normalize sc (trap=0xc00) return convention to match scv/x86.
     // sc returns: positive errno in gpr[3], CR0.SO (bit 28 of ccr) set.
     // scv returns: negative errno in gpr[3], no CR0.SO.
-    // We normalize everything to negative errno convention.
+    // We normalize everything to negative errno convention, EXCEPT for
+    // kernel restart codes (ERESTARTSYS=512, ERESTARTNOINTR=513,
+    // ERESTARTNOHAND=514, ERESTART_RESTARTBLOCK=516).
+    //
+    // Restart codes must be left in sc convention (positive errno + CR0.SO)
+    // because the kernel's do_signal() checks these values to decide whether
+    // to restart the syscall. If we normalize them (negate r3, clear CR0.SO),
+    // the kernel won't recognize the restart condition and the raw
+    // ERESTARTSYS leaks to userspace.
+    //
+    // rr's syscall_may_restart() handles both conventions — it checks for
+    // positive restart codes with CR0.SO (sc convention) as well as negative
+    // restart codes (Linux/scv convention).
     if (registers.ppc64le_trap() == 0xc00 &&
         (registers.ppc64le_ccr() & 0x10000000)) {
-      registers.set_syscall_result(-(intptr_t)registers.syscall_result());
-      registers.set_ppc64le_ccr(registers.ppc64le_ccr() & ~(uintptr_t)0x10000000);
-      registers_dirty = true;
+      uintptr_t result = registers.syscall_result();
+      bool is_restart = (result == 512 || result == 513 ||
+                         result == 514 || result == 516);
+      if (!is_restart) {
+        registers.set_syscall_result(-(intptr_t)result);
+        registers.set_ppc64le_ccr(registers.ppc64le_ccr() & ~(uintptr_t)0x10000000);
+        registers_dirty = true;
+      }
     }
   }
 }
@@ -2953,6 +3012,7 @@ Task::CapturedState Task::capture_state() {
   state.syscallbuf_child = syscallbuf_child;
   state.syscallbuf_size = syscallbuf_size;
   state.preload_globals = preload_globals;
+  state.syscallbuf_syscall_hook_addr = syscallbuf_syscall_hook_addr;
   state.scratch_ptr = scratch_ptr;
   state.scratch_size = scratch_size;
   state.wait_status = wait_status;
@@ -2989,6 +3049,7 @@ void Task::copy_state(const CapturedState& state) {
     }
   }
   preload_globals = state.preload_globals;
+  syscallbuf_syscall_hook_addr = state.syscallbuf_syscall_hook_addr;
   ASSERT(this, as->thread_locals_tuid() != tuid());
   memcpy(&thread_locals, &state.thread_locals, PRELOAD_THREAD_LOCALS_SIZE);
   // The scratch buffer (for now) is merely a private mapping in
@@ -3564,6 +3625,11 @@ template <typename Arch> static void do_preload_init_arch(Task* t) {
   for (Task* tt : t->vm()->task_set()) {
     tt->preload_globals = params.globals.rptr();
   }
+
+  // Save the syscallbuf_syscall_hook address for replay use.
+  // This is the entry point of _syscall_hook_trampoline in the preload lib.
+  t->syscallbuf_syscall_hook_addr =
+      remote_code_ptr(params.syscallbuf_syscall_hook.rptr().as_int());
 
   ReplaySession *replay = t->session().as_replay();
   if (replay && replay->has_trace_quirk(TraceReader::UsesGlobalsInReplay)) {

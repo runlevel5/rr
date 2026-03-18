@@ -756,19 +756,47 @@ void Registers::clear_x86_singlestep_flag() {
 
 bool Registers::syscall_failed() const {
   auto result = syscall_result_signed();
-  return -4096 < result && result < 0;
+  // Linux/scv convention: negative errno
+  if (-4096 < result && result < 0) {
+    return true;
+  }
+  // PPC64LE sc convention: positive errno with CR0.SO set.
+  // Restart codes are left un-normalized by canonicalize_regs().
+  if (arch() == ppc64le && (ppc64le_ccr() & 0x10000000) &&
+      result > 0 && result < 4096) {
+    return true;
+  }
+  return false;
 }
 
 bool Registers::syscall_may_restart() const {
-  switch (-syscall_result_signed()) {
+  auto result = syscall_result_signed();
+  // Check Linux/scv convention (negative errno) — used by x86, aarch64,
+  // and PPC64LE scv syscalls or after canonicalize_regs normalization.
+  switch (-result) {
     case ERESTART_RESTARTBLOCK:
     case ERESTARTNOINTR:
     case ERESTARTNOHAND:
     case ERESTARTSYS:
       return true;
     default:
-      return false;
+      break;
   }
+  // PPC64LE sc convention: positive errno with CR0.SO set.
+  // canonicalize_regs() intentionally leaves restart codes un-normalized
+  // so the kernel's do_signal() can handle the restart.
+  if (arch() == ppc64le && (ppc64le_ccr() & 0x10000000)) {
+    switch (result) {
+      case ERESTART_RESTARTBLOCK:
+      case ERESTARTNOINTR:
+      case ERESTARTNOHAND:
+      case ERESTARTSYS:
+        return true;
+      default:
+        break;
+    }
+  }
+  return false;
 }
 
 ostream& operator<<(ostream& stream, const Registers& r) {
@@ -780,7 +808,11 @@ ostream& operator<<(ostream& stream, const Registers& r) {
     stream << " orig_arg1: " << HEX(r.orig_arg1());
   }
   if (r.arch() == ppc64le) {
-    stream << " orig_arg1: " << HEX(r.orig_arg1());
+    stream << " orig_arg1: " << HEX(r.orig_arg1())
+           << " lr:" << HEX(r.ppc64le_lr())
+           << " ctr:" << HEX(r.ppc64le_ctr())
+           << " ccr:" << HEX(r.ppc64le_ccr())
+           << " trap:" << HEX(r.ppc64le_trap());
   }
   stream << " }";
   return stream;

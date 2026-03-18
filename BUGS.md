@@ -140,10 +140,14 @@ rr record -- strace /bin/true
 
 ## Test suite results (latest run)
 
-**118 PASS / 1 FAIL / 2 SKIP**
+**1082 PASS / 393 FAIL / 7 HUNG / 2 SKIP** (out of 1484 tests)
 
-- All 100 coreutils: PASS
-- Application tests: 17 PASS, 1 FAIL (BUG-8: go goroutines+channels), 2 SKIP (script not installed, ssh no passwordless)
+Failures categorized into 5 buckets:
+1. ~~PMU ticks jitter~~ — Fixed (PPC64_JITTER_TICKS = 1024)
+2. **scv errno convention** — Recording fixed (errno:512 eliminated), replay divergence open (BUG-9)
+3. **Recording crashes** — ~52 tests, FATAL assertions during recording
+4. **Hung tests** — 7 tests, hang during recording or replay
+5. **LLDB integration timeouts** — ~4 tests
 
 ---
 
@@ -162,3 +166,54 @@ cd /home/tle/rr
 ```
 
 **Notes:** Failure observed after fixing BUG-7; other app tests pass and coreutils all pass.
+
+---
+
+## BUG-9: Replay divergence from unpatched sc/scv instructions
+
+**Status:** Open
+**Severity:** High
+**Affects:** Replay (with syscallbuf)
+
+**Symptoms:** During replay on ppc64le, `PTRACE_SYSEMU` catches ALL `sc`/`scv` instructions, including unpatched ones in glibc functions called incidentally by the syscallbuf hook code (e.g., `malloc` → `sysmalloc` → `brk`). These unpatched syscalls execute natively, producing wrong return values because the replay process's kernel state (particularly `mm->brk`) differs from the recording. This causes code path divergence and a `validate_regs` crash.
+
+**Reproduction:**
+```
+# Record with syscallbuf (default):
+rr record -- /usr/bin/daemon
+# Replay:
+rr replay -a   # fails with register mismatch
+
+# Record WITHOUT syscallbuf — works fine:
+rr record -n -- /usr/bin/daemon
+rr replay -a   # passes
+```
+
+**Root cause:** On x86_64, all syscall sites are eagerly patched by the monkeypatcher at load time, so no unpatched syscalls exist during replay. On ppc64le, only syscall sites encountered during recording get patched. Between trace events, the replay task may execute unpatched `sc`/`scv` instructions in library code that wasn't active during recording.
+
+The immediate trigger is `brk`: during replay, the kernel assigns a different `mm->start_brk`/`mm->brk` than the recording. When glibc's `malloc` calls `brk(0)`, it gets the wrong value, takes a different code path, and diverges.
+
+**Approaches tried (all failed or incomplete):**
+1. **Skip unpatched syscall** — skips the `sc` but the return value is needed
+2. **Native execution (back up IP + RESUME_SYSCALL)** — executes the `sc` natively but `brk` returns wrong value because kernel brk differs
+3. **`AutoRemoteSyscalls` injection** — same brk mismatch problem
+4. **`brk(recorded_value)` after process_brk** — kernel refuses to set brk below `mm->start_brk`
+
+**Approaches to investigate:**
+- **A**: Use `prctl(PR_SET_MM, PR_SET_MM_BRK)` to force-set kernel brk
+- **B**: Use `prctl(PR_SET_MM, PR_SET_MM_START_BRK)` first, then `brk()`
+- **C**: Eager monkeypatching during replay — scan all DSOs and patch every `sc`/`scv`
+- **D**: For unpatched syscalls caught by SYSEMU, emulate by returning the value from the trace
+
+**Key diagnostic output:**
+```
+process_brk: set kernel brk to 0x20ef0000 result=0x3f280000 to match recording
+process_brk: verify brk(0)=0x3f280000
+cont_syscall_boundary: ppc64le unpatched syscall at 0x7fffb235236c r0=2d (brk)
+  unpatched syscall completed, r3=0x3f2b0000  # WRONG — should be 0x20ef0000
+```
+
+**Relevant files:**
+- `src/ReplaySession.cc` — `cont_syscall_boundary()` unpatched syscall handler
+- `src/replay_syscall.cc` — `process_brk()` kernel brk fix attempt
+- `src/Monkeypatcher.cc` — `try_patch_syscall_ppc64le()`

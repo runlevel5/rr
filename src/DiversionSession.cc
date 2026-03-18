@@ -261,6 +261,30 @@ DiversionSession::DiversionResult DiversionSession::diversion_step(
           t->set_regs(r);
           result.break_status = BreakStatus();
           continue;
+        } else if (special_instruction.opcode == SpecialInstOpcode::PPC64_MFTB) {
+          size_t len = special_instruction_len(special_instruction.opcode);
+          uint64_t mftb_value = next_timer_counter();
+          LOG(debug) << "Faking MFTB instruction with value " << mftb_value;
+          Registers r = t->regs();
+          r.set_ip(r.ip() + len);
+          r.set_ppc64le_gpr(special_instruction.regno, mftb_value);
+          t->set_regs(r);
+          result.break_status = BreakStatus();
+          continue;
+        }
+      } else if (t->stop_sig() == SIGTRAP) {
+        // Check for proactively patched mftb instructions (ppc64le).
+        // These were replaced with tw 31,0,0 in Monkeypatcher.
+        int mftb_reg = t->vm()->monkeypatcher().get_patched_mftb_register(t->ip());
+        if (mftb_reg >= 0) {
+          uint64_t mftb_value = next_timer_counter();
+          LOG(debug) << "Faking patched MFTB r" << mftb_reg << " with value " << mftb_value;
+          Registers r = t->regs();
+          r.set_ip(r.ip() + 4);
+          r.set_ppc64le_gpr(mftb_reg, mftb_value);
+          t->set_regs(r);
+          result.break_status = BreakStatus();
+          continue;
         }
       }
       LOG(debug) << "Diversion break at ip=" << (void*)t->ip().register_value()

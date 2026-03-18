@@ -440,9 +440,11 @@ public:
     return u.ppc64leregs.gpr[regno];
   }
 
-  void set_ppc64le_gpr(unsigned regno, uintptr_t val) {
+  bool set_ppc64le_gpr(unsigned regno, uintptr_t val) {
     DEBUG_ASSERT(arch() == ppc64le && regno < 32);
+    if (u.ppc64leregs.gpr[regno] == val) return false;
     u.ppc64leregs.gpr[regno] = val;
+    return true;
   }
 
   uintptr_t ppc64le_ccr() const {
@@ -473,6 +475,32 @@ public:
   uintptr_t ppc64le_ctr() const {
     DEBUG_ASSERT(arch() == ppc64le);
     return u.ppc64leregs.ctr;
+  }
+
+  bool set_ppc64le_ctr(uintptr_t val) {
+    DEBUG_ASSERT(arch() == ppc64le);
+    if (u.ppc64leregs.ctr == val) return false;
+    u.ppc64leregs.ctr = val;
+    return true;
+  }
+
+  uintptr_t ppc64le_xer() const {
+    DEBUG_ASSERT(arch() == ppc64le);
+    return u.ppc64leregs.xer;
+  }
+
+  bool set_ppc64le_xer(uintptr_t val) {
+    DEBUG_ASSERT(arch() == ppc64le);
+    if (u.ppc64leregs.xer == val) return false;
+    u.ppc64leregs.xer = val;
+    return true;
+  }
+
+  bool set_ppc64le_lr(uintptr_t val) {
+    DEBUG_ASSERT(arch() == ppc64le);
+    if (u.ppc64leregs.link == val) return false;
+    u.ppc64leregs.link = val;
+    return true;
   }
   // End of ppc64le specific accessors
 

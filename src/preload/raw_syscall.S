@@ -254,16 +254,31 @@ _raw_syscall:
         mtctr   12
         bctrl
 
-        /* Convert sc return convention to negative errno convention:
-           sc sets CR0.SO on error and puts positive errno in r3.
-           We need negative errno (like scv and x86) for C code to work.
-           Check CR0.SO (bit 3 of CR field 0) and negate r3 if set.
-           Also clear CR0.SO so it doesn't confuse callers. */
-        bf      3, 1f           /* Branch if CR0.SO is NOT set (no error) */
-        neg     3, 3            /* r3 = -r3 (convert positive errno to negative) */
-        crclr   3               /* Clear CR0.SO bit */
-1:
+        /* PPC64LE sc error convention:
+           CR0.SO = 1 on error, r3 = positive errno.
+           Linux convention: r3 = negative errno on error.
+           We must convert here because the C code expects Linux convention.
 
+           For UNTRACED syscalls: the kernel returns via sc convention
+           (CR0.SO set, r3 = positive errno). We convert to Linux convention
+           by negating r3.
+
+           For TRACED syscalls: rr's canonicalize_regs() has already
+           converted to Linux convention (r3 = negative errno, CR0.SO cleared)
+           before the tracee resumes. So CR0.SO will be clear and we skip
+           the negation, returning the already-negative r3 as-is.
+
+           ERESTARTSYS and other kernel restart codes are handled by rr
+           at the recording level (RecordSession.cc), not here. The x86
+           _raw_syscall similarly has no restart retry logic. */
+
+        bf      3, .Lno_error
+
+        /* Error path: CR0.SO set, r3 = positive errno.
+           Convert to Linux convention (negate r3). */
+        neg     3, 3
+
+.Lno_error:
         /* Restore TOC pointer (may have been clobbered by inter-module call) */
         ld      2, 112+24(1)    /* TOC save slot in caller's frame */
 
@@ -274,8 +289,9 @@ _raw_syscall:
         mtlr    0
         .cfi_restore lr
 
-        /* Return value is already in r3 */
+        /* Return value is in r3 (Linux convention: negative on error) */
         blr
+
         .cfi_endproc
         .size _raw_syscall, . - _raw_syscall
 

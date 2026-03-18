@@ -1278,6 +1278,15 @@ void RecordSession::syscall_state_changed(RecordTask* t,
       int syscallno = t->ev().Syscall().number;
       intptr_t retval = t->regs().syscall_result_signed();
 
+      // On PPC64LE, restart codes are left in sc convention (positive errno)
+      // by canonicalize_regs() so the kernel can handle the restart. But for
+      // rr's internal bookkeeping and syscallbuf record storage, we need the
+      // Linux convention (negative errno).
+      if (t->arch() == ppc64le && t->regs().syscall_may_restart() &&
+          retval > 0) {
+        retval = -retval;
+      }
+
       if (t->desched_rec()) {
         // If we enabled the desched event above, disable it.
         disarm_desched_event(t);
@@ -1681,11 +1690,29 @@ static bool inject_handled_signal(RecordTask* t) {
   ASSERT(t, stop_sig == SIGTRAP)
       << "Got unexpected status " << t->status() << " trying to deliver "
       << signal_name(sig) << " siginfo is " << t->get_siginfo();
-  ASSERT(t, t->get_signal_user_handler(sig) == t->ip())
-      << "Expected handler IP " << t->get_signal_user_handler(sig) << ", got "
-      << t->ip()
-      << "; actual signal mask=" << HEX(t->read_sigmask_from_process())
-      << " (cached " << HEX(t->get_sigmask()) << ")";
+  if (t->arch() == ppc64le) {
+    // On ppc64le, the kernel delivers signals via the VDSO
+    // __kernel_start_sigtramp_rt64 trampoline. The trampoline does:
+    //   bctrl   -- calls handler (address in CTR/r12)
+    //   addi r1,r1,128
+    //   li r0,172
+    //   sc       -- rt_sigreturn
+    // So after single-stepping signal injection, IP is at the VDSO
+    // trampoline, not at the handler itself. Verify IP is in the VDSO.
+    if (t->vm()->has_vdso()) {
+      auto vdso_map = t->vm()->vdso();
+      ASSERT(t, t->ip().to_data_ptr<void>() >= vdso_map.start() &&
+                t->ip().to_data_ptr<void>() < vdso_map.end())
+          << "Expected IP in VDSO sigtramp [" << vdso_map.start() << ","
+          << vdso_map.end() << "), got " << t->ip();
+    }
+  } else {
+    ASSERT(t, t->get_signal_user_handler(sig) == t->ip())
+        << "Expected handler IP " << t->get_signal_user_handler(sig) << ", got "
+        << t->ip()
+        << "; actual signal mask=" << HEX(t->read_sigmask_from_process())
+        << " (cached " << HEX(t->get_sigmask()) << ")";
+  }
 
   if (t->signal_handler_takes_siginfo(sig)) {
     // The kernel copied siginfo into userspace so it can pass a pointer to
@@ -1732,11 +1759,16 @@ bool RecordSession::signal_state_changed(RecordTask* t, StepState* step_state) {
         regs.set_arg1(syscall_regs.orig_arg1());
         t->record_event(t->ev(), RecordTask::FLUSH_SYSCALLBUF,
                         RecordTask::ALLOW_RESET_SYSCALLBUF, &regs);
-      } else if (t->arch() == ppc64le && t->status().is_syscall() &&
+      } else if (t->arch() == ppc64le &&
           t->prev_ev() && t->prev_ev()->type() == EV_SYSCALL_INTERRUPTION) {
-        // PPC64LE has the same behavior as aarch64: kernel modifies registers
-        // (r3 clobbered with return value, NIP advanced past sc) before
-        // the signal stop, so we need to fix them up.
+        // On ppc64le, unlike aarch64, the kernel does NOT back up registers
+        // (IP and arg1) before the signal stop. The registers still have the
+        // post-syscall state (r3 = error code, NIP past syscall instruction).
+        // We need to fix them up to match what the replay side produces
+        // (IP backed up to syscall instruction, arg1 restored from orig_arg1).
+        // Note: we don't check t->status().is_syscall() because for async
+        // signals (like SIGCHLD), the status is a signal stop, not a syscall
+        // stop, even though the previous event is EV_SYSCALL_INTERRUPTION.
         auto regs = t->regs();
         auto &syscall_regs = t->prev_ev()->Syscall().regs;
         regs.set_ip(syscall_regs.ip().decrement_by_syscall_insn_length(t->arch()));

@@ -135,7 +135,12 @@ static void arch_check_restricted_counter() {
 
 static bool always_recreate_counters(
     __attribute__((unused)) const perf_event_attrs &perf_attr) {
-  return false;
+  // PPC64LE has a PERF_EVENT_IOC_PERIOD bug where changing the period from
+  // small to large causes one spurious overflow signal at the old period.
+  // This creates a cascade during replay: each spurious signal stops the task,
+  // restarts the counter (triggering another spurious signal), losing ticks
+  // at each restart. Recreating counters from scratch avoids IOC_PERIOD entirely.
+  return true;
 }
 
 static void check_for_arch_bugs(

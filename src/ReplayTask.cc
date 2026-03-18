@@ -125,20 +125,21 @@ void ReplayTask::validate_regs(uint32_t flags) {
     }
   }
 
+  // On PPC64LE, the trace stores raw kernel register values at syscall exit
+  // (positive errno, CR0.SO=1 for sc errors), but set_return_value_from_trace
+  // normalizes them (negative errno, CR0.SO=0) to match what the tracee saw
+  // during recording. Apply the same normalization to the trace registers
+  // before comparison.
+  if (regs().arch() == ppc64le) {
+    uintptr_t trace_trap = rec_regs.ppc64le_trap();
+    if (trace_trap == 0xc00 && (rec_regs.ppc64le_ccr() & 0x10000000)) {
+      rec_regs.set_syscall_result(-(intptr_t)rec_regs.syscall_result());
+      rec_regs.set_ppc64le_ccr(rec_regs.ppc64le_ccr() & ~(uintptr_t)0x10000000);
+    }
+  }
+
   /* TODO: add perf counter validations (hw int, page faults, insts) */
   Registers::Comparison comparison = regs().compare_with(rec_regs);
-  if (comparison.mismatch_count && regs().arch() == ppc64le) {
-    LOG(warn) << "validate_regs: mismatch at time " << current_frame_time()
-              << " event=" << current_trace_frame().event();
-    LOG(warn) << "validate_regs: replay gpr9=" << HEX(regs().ppc64le_gpr(9))
-              << " gpr10=" << HEX(regs().ppc64le_gpr(10))
-              << " gpr12=" << HEX(regs().ppc64le_gpr(12))
-              << " ctr=" << HEX(regs().ppc64le_ctr());
-    LOG(warn) << "validate_regs: rec    gpr9=" << HEX(rec_regs.ppc64le_gpr(9))
-              << " gpr10=" << HEX(rec_regs.ppc64le_gpr(10))
-              << " gpr12=" << HEX(rec_regs.ppc64le_gpr(12))
-              << " ctr=" << HEX(rec_regs.ppc64le_ctr());
-  }
   ASSERT(this, !comparison.mismatch_count) << "Mismatched registers, replay vs rec: "
       << comparison;
 }
@@ -218,6 +219,43 @@ void ReplayTask::set_return_value_from_trace() {
     ASSERT(this, is_x86ish(arch()));
     // EAX has been set via set_syscall_result above
     r.set_dx(current_trace_frame().regs().dx());
+  }
+  if (arch() == ppc64le) {
+    // On PPC64LE, the 'sc' instruction modifies CR0 on syscall return:
+    // CR0.SO is set if the syscall failed, cleared otherwise.
+    // CR0.EQ/GT/LT reflect the return value comparison.
+    // During replay with SYSEMU, the 'sc' instruction never actually
+    // executes, so CR0 is not modified. We must restore CCR from the
+    // trace to match what the kernel would have set.
+    r.set_ppc64le_ccr(current_trace_frame().regs().ppc64le_ccr());
+
+    // During recording, canonicalize_regs (Task.cc) normalizes the sc
+    // return convention, EXCEPT for kernel restart codes (ERESTARTSYS etc.)
+    // which are left un-normalized so the kernel can handle the restart.
+    // The trace stores these raw values.
+    //
+    // During replay, we must apply the same normalization that
+    // canonicalize_regs did during recording. For normal errors, we negate
+    // r3 and clear CR0.SO. For restart codes, we leave them as-is (just
+    // like canonicalize_regs does during recording).
+    //
+    // We use the trace's trap value (not live) since during replay the
+    // kernel doesn't execute the real syscall so the live trap is not set
+    // to 0xc00.
+    uintptr_t trace_trap = current_trace_frame().regs().ppc64le_trap();
+    if (trace_trap == 0xc00 && (r.ppc64le_ccr() & 0x10000000)) {
+      // This is an sc syscall that returned an error (CR0.SO set).
+      // Check if it's a restart code — skip normalization if so.
+      uintptr_t result = r.syscall_result();
+      bool is_restart = (result == 512 || result == 513 ||
+                         result == 514 || result == 516);
+      if (!is_restart) {
+        // Apply the same normalization that canonicalize_regs does during
+        // recording: negate r3 and clear CR0.SO.
+        r.set_syscall_result(-(intptr_t)result);
+        r.set_ppc64le_ccr(r.ppc64le_ccr() & ~(uintptr_t)0x10000000);
+      }
+    }
   }
   set_regs(r);
 }

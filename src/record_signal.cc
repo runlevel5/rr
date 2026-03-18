@@ -94,6 +94,12 @@ static bool try_handle_trapped_instruction(RecordTask* t, siginfo_t* si) {
         return false;
       }
       break;
+    case SpecialInstOpcode::PPC64_MFTB:
+      // mftb trapped via PR_SET_TSC on kernels that support it
+      if (t->tsc_mode == PR_TSC_SIGSEGV) {
+        return false;
+      }
+      break;
     default:
       return false;
   }
@@ -136,6 +142,11 @@ static bool try_handle_trapped_instruction(RecordTask* t, siginfo_t* si) {
     r.set_cpuid_output(cpuid_data.eax, cpuid_data.ebx, cpuid_data.ecx,
                        cpuid_data.edx);
     LOG(debug) << " trapped for cpuid: " << HEX(eax) << ":" << HEX(ecx);
+  } else if (special_instruction.opcode == SpecialInstOpcode::PPC64_MFTB) {
+    unsigned long long current_time = mftb();
+    r.set_ppc64le_gpr(special_instruction.regno, current_time);
+    LOG(debug) << " trapped for mftb r" << special_instruction.regno
+               << ": returning " << current_time;
   }
 
   r.set_ip(r.ip() + len);
@@ -155,6 +166,32 @@ static bool try_handle_trapped_instruction(RecordTask* t, siginfo_t* si) {
   }
 
   t->push_event(Event::noop());
+  return true;
+}
+
+/**
+ * Return true if |t| was stopped because of a SIGTRAP at an address where
+ * we proactively patched an mftb instruction with a trap (tw 31,0,0).
+ * If so, emulate the mftb, advance IP, and record an instruction_trap event.
+ */
+static bool try_handle_patched_mftb_trap(RecordTask* t, siginfo_t* si) {
+  ASSERT(t, si->si_signo == SIGTRAP);
+
+  int target_reg = t->vm()->monkeypatcher().get_patched_mftb_register(t->ip());
+  if (target_reg < 0) {
+    return false;
+  }
+
+  unsigned long long current_time = mftb();
+  Registers r = t->regs();
+  r.set_ppc64le_gpr(target_reg, current_time);
+  r.set_ip(r.ip() + 4); // tw instruction is 4 bytes
+  t->set_regs(r);
+  t->record_event(Event::instruction_trap());
+  t->push_event(Event::noop());
+
+  LOG(debug) << "Handled patched mftb r" << target_reg << " at " << t->ip()
+             << ": returning " << current_time;
   return true;
 }
 
@@ -689,6 +726,17 @@ SignalHandled handle_signal(RecordTask* t, siginfo_t* si,
     // state ourselves.
     if (sig == SIGSEGV &&
         (try_handle_trapped_instruction(t, si) || try_grow_map(t, si))) {
+      if (signal_was_blocked || t->is_sig_ignored(sig)) {
+        restore_signal_state(t, sig, signal_was_blocked);
+      }
+      return SIGNAL_HANDLED;
+    }
+
+    // Check for SIGTRAP from proactively patched mftb instructions (ppc64le).
+    // When PR_SET_TSC is not supported by the kernel, we replace mftb
+    // instructions with tw 31,0,0 (trap unconditional) which generates
+    // SIGTRAP.
+    if (sig == SIGTRAP && try_handle_patched_mftb_trap(t, si)) {
       if (signal_was_blocked || t->is_sig_ignored(sig)) {
         restore_signal_state(t, sig, signal_was_blocked);
       }

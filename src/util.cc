@@ -1987,10 +1987,12 @@ SpecialInst special_instruction_at(Task* t, remote_code_ptr ip) {
     }
     uint32_t insn_word =
         insn[0] | (insn[1] << 8) | (insn[2] << 16) | (insn[3] << 24);
-    // mftb rD = mfspr rD,268 = (31 << 26) | (rD << 21) | (268_spr) | (339 << 1)
+    // mftb rD can be encoded two ways:
+    //   1) mfspr rD,268 (XO=339): base 0x7c0c42a6 (used by modern assemblers)
+    //   2) mftb rD (XO=371): base 0x7c0c42e6 (deprecated encoding)
     // Mask out rD field (bits 21-25): mask = 0xfc1fffff
-    // Base encoding: 0x7c0c42e6
-    if ((insn_word & 0xfc1fffff) == 0x7c0c42e6) {
+    if ((insn_word & 0xfc1fffff) == 0x7c0c42a6 ||
+        (insn_word & 0xfc1fffff) == 0x7c0c42e6) {
       return {SpecialInstOpcode::PPC64_MFTB, (insn_word >> 21) & 31};
     }
   }

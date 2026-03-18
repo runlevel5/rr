@@ -668,6 +668,17 @@ inline unsigned long long cntvct(void) {
 #endif
 }
 
+inline unsigned long long mftb(void) {
+#if defined(__powerpc64__)
+  unsigned long long val;
+  asm volatile("mftb %0" : "=r" (val));
+  return val;
+#else
+  FATAL() << "Reached PPC64-only code path on non-PPC64 architecture";
+  return 0;
+#endif
+}
+
 inline unsigned long long dczid_el0_block_size(void) {
 #if defined(__aarch64__)
   unsigned long long val;

@@ -436,6 +436,11 @@ private:
   bool skip_next_execution_event;
   bool replay_stops_at_first_execve_;
   bool detected_transient_error_;
+  // Set to true after a TSTEP_FLUSH_SYSCALLBUF step completes.
+  // Used to detect when a signal event occurs while the task is still
+  // inside syscallbuf code, so we can set in_syscallbuf_syscall_hook
+  // appropriately during replay.
+  bool last_step_was_syscallbuf_flush;
 
   // The clock_gettime(CLOCK_MONOTONIC) timestamp of the first trace event, used
   // during 'replay' to calculate the elapsed time between the first event and

@@ -204,6 +204,12 @@ public:
   Ticks tick_count() const { return ticks; }
 
   /**
+   * Adjust the tick count. Used on ppc64le to correct for PMU ±1
+   * nondeterminism in the PM_BR_TAKEN_CMPL counter.
+   */
+  void set_tick_count(Ticks t) { ticks = t; }
+
+  /**
    * Return the path of this fd as /proc/<pid>/fd/<fd>
    */
   std::string proc_fd_path(int fd);
@@ -962,6 +968,10 @@ public:
   remote_ptr<struct syscallbuf_hdr> syscallbuf_child;
 
   remote_ptr<struct preload_globals> preload_globals;
+  /* The address of _syscall_hook_trampoline in the preload library.
+   * Set during rrcall_init_preload. Used during replay to set
+   * in_syscallbuf_syscall_hook for signal events after syscallbuf flush. */
+  remote_code_ptr syscallbuf_syscall_hook_addr;
   typedef uint8_t ThreadLocals[PRELOAD_THREAD_LOCALS_SIZE];
   ThreadLocals thread_locals;
 
@@ -988,7 +998,8 @@ public:
     remote_ptr<struct syscallbuf_hdr> syscallbuf_child;
     size_t syscallbuf_size;
     size_t num_syscallbuf_bytes;
-    remote_ptr<struct preload_globals> preload_globals;
+  remote_ptr<struct preload_globals> preload_globals;
+    remote_code_ptr syscallbuf_syscall_hook_addr;
     remote_ptr<void> scratch_ptr;
     ssize_t scratch_size;
     remote_ptr<void> top_of_stack;

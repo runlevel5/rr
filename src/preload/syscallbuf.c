@@ -71,7 +71,6 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
-#include "kernel_supplement.h"
 #include <syscall.h>
 #include <sysexits.h>
 #include <sys/mman.h>
@@ -83,6 +82,20 @@
 
 #include "preload_interface.h"
 #include "rr/rr.h"
+
+/* Kernel-internal restart errno values (not exposed in userspace headers) */
+#ifndef ERESTARTSYS
+#define ERESTARTSYS 512
+#endif
+#ifndef ERESTARTNOINTR
+#define ERESTARTNOINTR 513
+#endif
+#ifndef ERESTARTNOHAND
+#define ERESTARTNOHAND 514
+#endif
+#ifndef ERESTART_RESTARTBLOCK
+#define ERESTART_RESTARTBLOCK 516
+#endif
 
 #ifndef SOL_NETLINK
 #define SOL_NETLINK 270

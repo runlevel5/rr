@@ -1092,84 +1092,119 @@ _syscallbuf_code_start:
  *
  * struct syscall_info { long no; long args[6]; } = 56 bytes.
  *
- * Stack frame = 288 bytes (16-byte aligned), layout from sp:
- *   32:  ELFv2 parameter save area (32 bytes, offsets 32-63)
- *   40-144: volatile FPRs f0-f13 (14*8=112)
- *   152:  r12
- *   160:  r11
- *   168:  r10
- *   176:  r9
- *   184:  syscall_info.args[5] (r8)
- *   192:  syscall_info.args[4] (r7)
- *   200:  syscall_info.args[3] (r6)
- *   208:  syscall_info.args[2] (r5)
- *   216:  syscall_info.args[1] (r4)
- *   224:  syscall_info.args[0] (r3)
- *   232:  syscall_info.no (r0 = syscall number)
- *   240:  saved r2 (TOC)
- *   248:  (unused)
- *   256:  saved CR
- *   264:  saved XER
- *   272:  saved CTR
- *   288+16: saved LR (in caller's LR save area per ELFv2 ABI)
+ * Stack frame = 352 bytes (16-byte aligned), layout from sp:
+ *   0-31:    ABI-mandated header (backchain, CR, LR, TOC save areas)
+ *   32-95:   ELFv2 parameter save area (8 slots × 8 bytes) — reserved
+ *            for syscall_hook()'s callee use
+ *   96-207:  volatile FPRs f13..f0 (14 × 8 = 112 bytes)
+ *   208-239: volatile GPRs r12, r11, r10, r9
+ *   240-295: struct syscall_info (no + args[0..5] = 56 bytes)
+ *   296:     saved r2 (TOC)
+ *   304:     saved CR
+ *   312:     saved XER
+ *   320:     saved CTR
+ *   328-351: padding for 16-byte alignment
+ *   352+16:  saved LR (in caller's LR save area per ELFv2 ABI)
  */
 _syscall_hook_trampoline:
         .cfi_startproc
-        /* Allocate 288-byte frame */
-        stdu    1, -288(1)
-        .cfi_def_cfa_offset 288
+        /* Allocate 352-byte frame.
+           Frame layout (sp+0 = bottom, sp+352 = caller's sp):
+             sp+0:    backchain (set by stdu)
+             sp+8:    (ABI reserved)
+             sp+16:   LR save area (ABI — callee of syscall_hook writes here)
+             sp+24:   (ABI reserved)
+             sp+32:   \
+             ...       > ELFv2 parameter save area (64 bytes, reserved for callee)
+             sp+88:   /
+             sp+96:   fpr13
+             sp+104:  fpr12
+             sp+112:  fpr11
+             sp+120:  fpr10
+             sp+128:  fpr9
+             sp+136:  fpr8
+             sp+144:  fpr7
+             sp+152:  fpr6
+             sp+160:  fpr5
+             sp+168:  fpr4
+             sp+176:  fpr3
+             sp+184:  fpr2
+             sp+192:  fpr1
+             sp+200:  fpr0
+             sp+208:  saved r12
+             sp+216:  saved r11
+             sp+224:  saved r10
+             sp+232:  saved r9
+             sp+240:  syscall_info.no    (r0)       <- struct start
+             sp+248:  syscall_info.args[0] (r3)
+             sp+256:  syscall_info.args[1] (r4)
+             sp+264:  syscall_info.args[2] (r5)
+             sp+272:  syscall_info.args[3] (r6)
+             sp+280:  syscall_info.args[4] (r7)
+             sp+288:  syscall_info.args[5] (r8)     <- struct end
+             sp+296:  saved r2 (TOC)
+             sp+304:  saved CR
+             sp+312:  saved XER
+             sp+320:  saved CTR
+             sp+328-351: padding
+             sp+352:  caller's backchain
+             sp+368:  caller's LR save (352+16)
+        */
+        stdu    1, -352(1)
+        .cfi_def_cfa_offset 352
         /* Save the syscall number (r0) FIRST, before mflr clobbers it */
-        std     0, 232(1)               /* syscall_info.no */
+        std     0, 240(1)               /* syscall_info.no */
         /* Now save LR (using r0, which is now free) */
         mflr    0
-        std     0, 288+16(1)            /* LR into caller's LR save area */
+        std     0, 352+16(1)            /* LR into caller's LR save area */
         .cfi_offset lr, 16
         /* Save other special registers using r12 as scratch */
         mfctr   12
-        std     12, 272(1)              /* CTR */
+        std     12, 320(1)              /* CTR */
         mfxer   12
-        std     12, 264(1)              /* XER */
+        std     12, 312(1)              /* XER */
         mfcr    12
-        std     12, 256(1)              /* CR */
-        std     2, 240(1)               /* TOC */
-        .cfi_offset r2, -48
+        std     12, 304(1)              /* CR */
+        std     2, 296(1)               /* TOC */
+        .cfi_offset r2, -56
 
-        /* Build struct syscall_info: args[0]-args[5] */
-        std     3, 224(1)               /* args[0] = r3 */
-        std     4, 216(1)               /* args[1] = r4 */
-        std     5, 208(1)               /* args[2] = r5 */
-        std     6, 200(1)               /* args[3] = r6 */
-        std     7, 192(1)               /* args[4] = r7 */
-        std     8, 184(1)               /* args[5] = r8 */
+        /* Build struct syscall_info: no at +240, args[0]-[5] at +248..+288.
+           Must be stored in ascending order to match C struct layout. */
+        std     3, 248(1)               /* args[0] = r3 */
+        std     4, 256(1)               /* args[1] = r4 */
+        std     5, 264(1)               /* args[2] = r5 */
+        std     6, 272(1)               /* args[3] = r6 */
+        std     7, 280(1)               /* args[4] = r7 */
+        std     8, 288(1)               /* args[5] = r8 */
 
         /* Save remaining volatile GPRs */
-        std     9, 176(1)
-        .cfi_offset r9, -112
-        std     10, 168(1)
-        .cfi_offset r10, -120
-        std     11, 160(1)
-        .cfi_offset r11, -128
-        std     12, 152(1)
-        .cfi_offset r12, -136
+        std     9, 232(1)
+        .cfi_offset r9, -120
+        std     10, 224(1)
+        .cfi_offset r10, -128
+        std     11, 216(1)
+        .cfi_offset r11, -136
+        std     12, 208(1)
+        .cfi_offset r12, -144
 
         /* Save volatile FPRs (f0-f13) */
-        stfd    0, 144(1)
-        stfd    1, 136(1)
-        stfd    2, 128(1)
-        stfd    3, 120(1)
-        stfd    4, 112(1)
-        stfd    5, 104(1)
-        stfd    6, 96(1)
-        stfd    7, 88(1)
-        stfd    8, 80(1)
-        stfd    9, 72(1)
-        stfd    10, 64(1)
-        stfd    11, 56(1)
-        stfd    12, 48(1)
-        stfd    13, 40(1)
+        stfd    0, 200(1)
+        stfd    1, 192(1)
+        stfd    2, 184(1)
+        stfd    3, 176(1)
+        stfd    4, 168(1)
+        stfd    5, 160(1)
+        stfd    6, 152(1)
+        stfd    7, 144(1)
+        stfd    8, 136(1)
+        stfd    9, 128(1)
+        stfd    10, 120(1)
+        stfd    11, 112(1)
+        stfd    12, 104(1)
+        stfd    13, 96(1)
 
         /* Set up argument for syscall_hook: pointer to syscall_info */
-        addi    3, 1, 232
+        addi    3, 1, 240
 
         /* Call syscall_hook(). Return value will be in r3. */
         bl      syscall_hook
@@ -1186,47 +1221,47 @@ _syscall_hook_trampoline:
         stw     11, 0(12)
 
         /* Restore volatile FPRs */
-        lfd     0, 144(1)
-        lfd     1, 136(1)
-        lfd     2, 128(1)
-        lfd     3, 120(1)
-        lfd     4, 112(1)
-        lfd     5, 104(1)
-        lfd     6, 96(1)
-        lfd     7, 88(1)
-        lfd     8, 80(1)
-        lfd     9, 72(1)
-        lfd     10, 64(1)
-        lfd     11, 56(1)
-        lfd     12, 48(1)
-        lfd     13, 40(1)
+        lfd     0, 200(1)
+        lfd     1, 192(1)
+        lfd     2, 184(1)
+        lfd     3, 176(1)
+        lfd     4, 168(1)
+        lfd     5, 160(1)
+        lfd     6, 152(1)
+        lfd     7, 144(1)
+        lfd     8, 136(1)
+        lfd     9, 128(1)
+        lfd     10, 120(1)
+        lfd     11, 112(1)
+        lfd     12, 104(1)
+        lfd     13, 96(1)
 
         /* Restore volatile GPRs (not r3 — it has the return value) */
-        ld      4, 216(1)
-        ld      5, 208(1)
-        ld      6, 200(1)
-        ld      7, 192(1)
-        ld      8, 184(1)
-        ld      9, 176(1)
-        ld      10, 168(1)
-        ld      11, 160(1)
-        ld      12, 152(1)
+        ld      4, 256(1)
+        ld      5, 264(1)
+        ld      6, 272(1)
+        ld      7, 280(1)
+        ld      8, 288(1)
+        ld      9, 232(1)
+        ld      10, 224(1)
+        ld      11, 216(1)
+        ld      12, 208(1)
 
         /* Restore TOC */
-        ld      2, 240(1)
+        ld      2, 296(1)
 
         /* Restore special registers */
-        ld      0, 256(1)               /* CR */
+        ld      0, 304(1)               /* CR */
         mtcr    0
-        ld      0, 264(1)               /* XER */
+        ld      0, 312(1)               /* XER */
         mtxer   0
-        ld      0, 272(1)               /* CTR */
+        ld      0, 320(1)               /* CTR */
         mtctr   0
 
         /* Restore LR and frame */
-        ld      0, 288+16(1)            /* LR */
+        ld      0, 352+16(1)            /* LR */
         mtlr    0
-        addi    1, 1, 288
+        addi    1, 1, 352
         .cfi_def_cfa_offset 0
 
         blr
@@ -1234,25 +1269,72 @@ _syscall_hook_trampoline:
         .size   _syscall_hook_trampoline, .-_syscall_hook_trampoline
 
 /**
- * _syscall_hook_trampoline_raw
+ * _syscall_hook_trampoline_raw / _syscall_hook_trampoline_raw_scv
  *
- * This is the entry point from a patched syscall site. The monkeypatcher
- * replaces the `sc` instruction with a branch to a generated stub, which
+ * Entry points from patched syscall sites. The monkeypatcher replaces
+ * `sc` or `scv` instructions with a branch to a generated stub, which
  * then jumps here.
  *
+ * There are TWO entry points because `sc` and `scv` use different error
+ * return conventions:
+ *   - `sc`:  error → r3 = positive errno, CR0.SO = 1
+ *   - `scv`: error → r3 = negative errno (like Linux convention)
+ *
+ * syscall_hook() returns Linux convention (negative errno on error).
+ * The `sc` trampoline must convert back to sc convention before returning
+ * to glibc's sc wrapper. The `scv` trampoline returns as-is.
+ *
  * On entry:
- *   - r0 = syscall number (was set up for sc)
+ *   - r0 = syscall number (was set up for sc/scv)
  *   - r3-r8 = syscall arguments
- *   - LR = return address (past the patched sc site) set by blr in stub
+ *   - LR = return address (past the patched sc/scv site) set by bctrl in stub
  *   - The original LR of the caller is saved by the stub into stub_scratch_1
  *   - r12 = address of this function (set by stub for ELFv2 entry)
  *   - r1 = original stack pointer (not yet switched)
  *
- * We need to:
- *   1. Switch to the alt-stack (or nest on current stack)
- *   2. Save state needed to return
- *   3. Call _syscall_hook_trampoline
- *   4. Restore state and return to the post-syscall code
+ * Frame layout (96 bytes, 16-byte aligned):
+ *     0(sp):   backchain pointer (ABI)
+ *     8(sp):   CR save word (ABI)
+ *     16(sp):  LR save area (ABI) — callee writes here
+ *     24(sp):  TOC save (ABI)
+ *     32(sp):  stub return address (r11 = LR from stub)
+ *     40(sp):  original r1 (sp)
+ *     48(sp):  saved r0 (syscall number)
+ *     56(sp):  original LR (from stub_scratch_1)
+ *     64(sp):  caller's r2 (libc's TOC, saved from r9)
+ *     72(sp):  instruction type flag (0 = sc, 1 = scv)
+ *     80-95:   padding for 16-byte alignment
+ */
+
+/**
+ * _syscall_hook_trampoline_raw_scv — entry point for patched `scv` sites.
+ * Sets instruction type flag to 1 (scv) and falls through to shared body.
+ */
+        .globl _syscall_hook_trampoline_raw_scv
+        .hidden _syscall_hook_trampoline_raw_scv
+        .type _syscall_hook_trampoline_raw_scv, @function
+_syscall_hook_trampoline_raw_scv:
+        .cfi_startproc
+        .cfi_def_cfa r1, 0
+
+        /* Save LR (return address from stub) into r11 temporarily. */
+        mflr    11
+
+        /* ELFv2 TOC setup using r12 */
+        mr      9, 2
+        addis   2, 12, (.TOC. - _syscall_hook_trampoline_raw_scv)@ha
+        addi    2, 2, (.TOC. - _syscall_hook_trampoline_raw_scv)@l
+
+        /* Set instruction type flag: 1 = scv */
+        li      10, 1
+        b       .Lraw_common_ppc64le
+
+        .cfi_endproc
+        .size _syscall_hook_trampoline_raw_scv, .-_syscall_hook_trampoline_raw_scv
+
+/**
+ * _syscall_hook_trampoline_raw — entry point for patched `sc` sites.
+ * Sets instruction type flag to 0 (sc) and falls through to shared body.
  */
         .globl _syscall_hook_trampoline_raw
         .hidden _syscall_hook_trampoline_raw
@@ -1261,9 +1343,47 @@ _syscall_hook_trampoline_raw:
         .cfi_startproc
         .cfi_def_cfa r1, 0
 
-        /* Save LR (return address from stub) into r11 temporarily.
-           We'll save the full state onto the alt-stack. */
+        /* Save LR (return address from stub) into r11 temporarily. */
         mflr    11
+
+        /* ELFv2 TOC setup: The stub set r12 = address of this function
+           (standard ELFv2 global entry point convention for indirect calls).
+           Compute r2 = .TOC. relative to the function entry point via r12.
+           We use _syscall_hook_trampoline_raw (not a local label) because
+           r12 points to the function entry, not to the addis instruction.
+           This MUST happen before r12 is clobbered below. */
+        /* Save caller's (libc's) r2 in r9 temporarily — r9 is volatile
+           and will be saved in _syscall_hook_trampoline's frame. */
+        mr      9, 2
+        addis   2, 12, (.TOC. - _syscall_hook_trampoline_raw)@ha
+        addi    2, 2, (.TOC. - _syscall_hook_trampoline_raw)@l
+
+        /* Set instruction type flag: 0 = sc */
+        li      10, 0
+        /* Fall through to .Lraw_common_ppc64le */
+
+.Lraw_common_ppc64le:
+        /* At this point:
+           r0  = syscall number
+           r3-r8 = syscall arguments (MUST NOT be clobbered)
+           r9  = caller's r2 (libc's TOC)
+           r10 = instruction type flag (0=sc, 1=scv)
+           r11 = return address from stub (LR)
+           r2  = our TOC
+        */
+
+        /* Save inst_type flag to stub_scratch_2 in preload_thread_locals.
+           We MUST NOT use the caller's red zone (e.g. -8(r1)) because
+           glibc functions save non-volatile registers there before creating
+           their stack frame.  The patched syscall instruction sits between
+           those saves and the frame setup, so any store to the red zone
+           would clobber a saved register (e.g. brk() saves r31 at -8(sp),
+           and overwriting it with the inst_type flag causes a crash in
+           sysmalloc which restores a corrupted mstate pointer).
+           Use r12 as scratch — it was consumed by the TOC setup above. */
+        lis     12, (stub_scratch_2 >> 16)
+        ori     12, 12, (stub_scratch_2 & 0xFFFF)
+        std     10, 0(12)
 
         /* Check for SYS_clone (120 on PPC64) — fall back to traced */
         cmpdi   0, 120
@@ -1283,62 +1403,100 @@ _syscall_hook_trampoline_raw:
 
         /* First call: switch to alt-stack */
         ld      10, (syscallbuf_stub_alt_stack - preload_thread_locals)(12)
-        /* Allocate 48 bytes on the alt-stack for our frame */
-        addi    10, 10, -48
+        addi    10, 10, -96
         b       .Lstackset_ppc64le
 
 .Lnest_ppc64le:
         /* Nested call: use current stack */
-        addi    10, 1, -48
+        addi    10, 1, -96
 
 .Lstackset_ppc64le:
-        /* r10 = new stack pointer with 48 bytes allocated.
-           Frame layout on new stack:
-             0(r10):  stub return address (r11 = LR from stub)
-             8(r10):  syscall return address (from [stub_scratch_1] + offset)
-             16(r10): original r1 (sp)
-             24(r10): saved r0 (syscall number, needed across the call)
-             32(r10): original LR (from stub_scratch_1)
-        */
+        /* r10 = new stack pointer with 96 bytes allocated. */
 
         /* Save original sp */
-        std     1, 16(10)
+        std     1, 40(10)
         /* Save stub return address (where to go back after hook) */
-        std     11, 0(10)
+        std     11, 32(10)
         /* Save syscall number since _syscall_hook_trampoline expects it in r0 */
-        std     0, 24(10)
+        std     0, 48(10)
 
         /* Load original LR from stub_scratch_1 and save it */
         ld      11, (stub_scratch_1 - preload_thread_locals)(12)
-        std     11, 32(10)
+        std     11, 56(10)
+
+        /* Save caller's r2 (libc's TOC, stashed in r9 earlier) */
+        std     9, 64(10)
+
+        /* Load instruction type flag from stub_scratch_2 and save
+           to the new frame. */
+        ld      11, (stub_scratch_2 - preload_thread_locals)(12)
+        std     11, 72(10)
+
+        /* Store backchain: ELFv2 requires offset 0 of every frame to point
+           to the caller's frame.  r1 still holds the original (caller's) sp. */
+        std     1, 0(10)
 
         /* Switch to the new stack */
         mr      1, 10
 
         /* Restore syscall number into r0 */
-        ld      0, 24(1)
+        ld      0, 48(1)
 
         /* Call _syscall_hook_trampoline.
            It expects: r0 = syscallno, r3-r8 = args.
-           It will return the syscall result in r3. */
+           It will return the syscall result in r3.
+           Note: the callee will save LR into our frame at 16(r1)
+           per ELFv2 ABI. Our data is at offsets 32+ so this is safe. */
         bl      _syscall_hook_trampoline
 
         /* _syscall_hook_trampoline has restored all volatile registers
-           (except r3 which has the return value).
+           (except r3 which has the return value, in Linux convention:
+           negative errno on error).
            Now restore our frame state. */
 
         /* Store return address to stub_scratch_1 for rr breakpoint handling */
         lis     12, (stub_scratch_1 >> 16)
         ori     12, 12, (stub_scratch_1 & 0xFFFF)
-        ld      11, 0(1)                /* stub return address */
+        ld      11, 32(1)               /* stub return address */
         std     11, 0(12)
 
         /* Restore original LR */
-        ld      11, 32(1)
+        ld      11, 56(1)
         mtlr    11
 
+        /* Restore caller's r2 (libc's TOC) before returning to caller */
+        ld      2, 64(1)
+
+        /* Check instruction type flag: 0=sc needs conversion, 1=scv no conversion */
+        ld      10, 72(1)
+        cmpdi   10, 0
+        bne     .Lscv_return
+
+        /* sc return convention: if r3 < 0, it's an error.
+           Convert from Linux convention (negative errno) to sc convention
+           (positive errno + CR0.SO = 1).
+           If r3 >= 0, clear CR0.SO. */
+        cmpdi   3, 0
+        bge     .Lsc_success
+        /* Error case: negate r3 to get positive errno, set CR0.SO */
+        neg     3, 3
+        /* Read current CR, set CR0.SO (bit 28), write back */
+        mfcr    10
+        oris    10, 10, 0x1000          /* set bit 28 = CR0.SO */
+        mtcr    10
+        b       .Lsc_done
+
+.Lsc_success:
+        /* Success: clear CR0.SO */
+        mfcr    10
+        rlwinm  10, 10, 0, 4, 2        /* clear bit 3 of CR (= bit 28 of 32-bit CR) */
+        mtcr    10
+
+.Lsc_done:
+
+.Lscv_return:
         /* Restore original sp */
-        ld      1, 16(1)
+        ld      1, 40(1)
         .cfi_def_cfa r1, 0
 
 _syscallbuf_final_exit_instruction:
@@ -1352,7 +1510,11 @@ _syscallbuf_final_exit_instruction:
 .Lfallback_rawsyscall_ppc64le:
         /* Clone syscall: fall back to traced syscall path.
            r0 still has the syscall number, r3-r8 have args.
-           r11 = return address from stub. */
+           r11 = return address from stub.
+           r9 = caller's original r2 (libc's TOC). */
+
+        /* Restore caller's r2 before we do anything else */
+        mr      2, 9
 
         /* Do a traced syscall via the RR page */
         lis     12, 0x7000

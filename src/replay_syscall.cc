@@ -248,6 +248,11 @@ template <typename Arch> static void prepare_clone(ReplayTask* t) {
   // Pretend we're still in the system call
   r.set_syscall_result(-ENOSYS);
   r.set_original_syscallno(trace_frame.regs().original_syscallno());
+  // On ppc64le (and aarch64), orig_arg1 is the saved first syscall argument
+  // (orig_gpr3 / orig_x0), which is separate from the syscall number.
+  // We need to restore it since we modified arg1 (the clone flags) above.
+  // On x86, orig_arg1 is orig_rax (= original_syscallno), already restored.
+  r.set_orig_arg1(trace_frame.regs().orig_arg1());
   t->set_regs(r);
   t->canonicalize_regs(trace_frame.event().Syscall().arch());
 
@@ -501,64 +506,6 @@ static void process_execve(ReplayTask* t, const TraceFrame& trace_frame,
   t->set_regs(trace_frame.regs());
   t->set_extra_regs(trace_frame.extra_regs());
 
-  if (trace_frame.regs().arch() == ppc64le) {
-    // Debug: scan auxv for AT_SYSINFO_EHDR and dump rr page / vDSO mapping info
-    auto sp_val = trace_frame.regs().sp().as_int();
-    // PPC64LE stack layout: argc, argv[0..argc-1], NULL, envp[0..], NULL, auxv pairs...
-    // Read argc
-    uint64_t argc = 0;
-    t->read_bytes_fallible(remote_ptr<uint8_t>(sp_val), 8, (uint8_t*)&argc);
-    LOG(warn) << "process_execve: argc=" << argc;
-    // Skip argc + argv pointers + NULL
-    uint64_t auxv_scan = sp_val + 8 + (argc + 1) * 8;
-    // Skip env pointers until NULL
-    while (true) {
-      uint64_t env_ptr = 0;
-      t->read_bytes_fallible(remote_ptr<uint8_t>(auxv_scan), 8, (uint8_t*)&env_ptr);
-      auxv_scan += 8;
-      if (env_ptr == 0) break;
-    }
-    // Now at auxv. Scan for AT_SYSINFO_EHDR (33) and AT_ENTRY (9)
-    LOG(warn) << "process_execve: auxv starts at " << HEX(auxv_scan);
-    for (int i = 0; i < 40; i++) {
-      uint64_t key = 0, val = 0;
-      t->read_bytes_fallible(remote_ptr<uint8_t>(auxv_scan + i*16), 8, (uint8_t*)&key);
-      t->read_bytes_fallible(remote_ptr<uint8_t>(auxv_scan + i*16 + 8), 8, (uint8_t*)&val);
-      if (key == 33) { // AT_SYSINFO_EHDR
-        LOG(warn) << "process_execve: AT_SYSINFO_EHDR = " << HEX(val);
-        // Read first 64 bytes of the vDSO / rr fake page
-        uint8_t vdso_bytes[64];
-        ssize_t nr = t->read_bytes_fallible(remote_ptr<uint8_t>(val), 64, vdso_bytes);
-        if (nr > 0) {
-          LOG(warn) << "process_execve: content at AT_SYSINFO_EHDR:";
-          for (int j = 0; j < std::min(nr, (ssize_t)64); j += 8) {
-            uint64_t v;
-            memcpy(&v, &vdso_bytes[j], 8);
-            LOG(warn) << "  +" << j << ": " << HEX(v);
-          }
-        } else {
-          LOG(warn) << "process_execve: CANNOT READ AT_SYSINFO_EHDR address " << HEX(val);
-        }
-      }
-      if (key == 9) { // AT_ENTRY
-        LOG(warn) << "process_execve: AT_ENTRY = " << HEX(val);
-      }
-      if (key == 0) break; // AT_NULL
-    }
-    // Also check the rr page at 0x70000000
-    uint8_t rr_bytes[32];
-    ssize_t nr = t->read_bytes_fallible(remote_ptr<uint8_t>(0x70000000), 32, rr_bytes);
-    LOG(warn) << "process_execve: rr page at 0x70000000 readable=" << (nr > 0 ? "yes" : "no");
-    // Check the fake vDSO area (should be at 0x70000000 - 3*0x10000 = 0x6FFD0000)
-    nr = t->read_bytes_fallible(remote_ptr<uint8_t>(0x6FFD0000), 32, rr_bytes);
-    LOG(warn) << "process_execve: fake vDSO at 0x6FFD0000 readable=" << (nr > 0 ? "yes" : "no");
-    // Dump the memory map
-    LOG(warn) << "process_execve: memory maps:";
-    for (const auto& m : t->vm()->maps()) {
-      LOG(warn) << "  " << m.map.str();
-    }
-  }
-
   // Notify outer rr if there is one. We're assuming here that our
   // rr is the same version as the outer rr, or at least is using
   // the same syscall numbers. The inner rr could be replaying
@@ -569,6 +516,10 @@ static void process_execve(ReplayTask* t, const TraceFrame& trace_frame,
 static void process_brk(ReplayTask* t) {
   TraceReader::MappedData data;
   KernelMapping km = t->trace_reader().read_mapped_region(&data);
+  LOG(debug) << "process_brk: km=" << km.start() << "-" << km.end()
+             << " size=" << km.size() << " flags=" << HEX(km.flags())
+             << " prot=" << HEX(km.prot())
+             << " data.source=" << (int)data.source;
   // Zero flags means it's an unmap, or no change.
   if (km.flags()) {
     AutoRemoteSyscalls remote(t);
@@ -585,6 +536,31 @@ static void process_brk(ReplayTask* t) {
     remote.infallible_syscall(syscall_number_for_munmap(t->arch()), km.start(),
                               km.size());
     t->vm()->unmap(t, km.start(), km.size());
+  }
+
+  // On ppc64le, PTRACE_SYSEMU catches ALL sc/scv instructions during replay,
+  // including unpatched ones in glibc functions called incidentally by the
+  // syscallbuf hook code (e.g., malloc -> sysmalloc -> brk). These unpatched
+  // syscalls execute natively, so the kernel's program break must match the
+  // recording's. Without this, brk(0) returns the wrong value during replay,
+  // causing glibc's allocator to take different code paths and diverge.
+  //
+  // process_brk handles the memory mapping via MAP_FIXED but does not update
+  // the kernel's internal mm->brk. We do that here by calling the real brk()
+  // syscall with the recorded return value.
+  if (t->arch() == ppc64le) {
+    uintptr_t recorded_brk = t->current_trace_frame().regs().syscall_result();
+    if (recorded_brk) {
+      AutoRemoteSyscalls remote(t);
+      long result = remote.infallible_syscall(syscall_number_for_brk(t->arch()),
+                                              recorded_brk);
+      LOG(debug) << "process_brk: set kernel brk to " << HEX(recorded_brk)
+                 << " result=" << HEX(result) << " to match recording";
+      // Verify with brk(0)
+      long verify = remote.infallible_syscall(syscall_number_for_brk(t->arch()),
+                                              0);
+      LOG(debug) << "process_brk: verify brk(0)=" << HEX(verify);
+    }
   }
 }
 

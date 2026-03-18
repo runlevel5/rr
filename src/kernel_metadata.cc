@@ -626,10 +626,14 @@ int addr_bits(SupportedArch arch) {
     // 64-bit address space.
     case aarch64:
       return 48;
-    // PPC64LE with radix MMU typically provides 46-bit user address space.
-    // (Some configs may support 48 or 52 bits, but 46 is the common default.)
+    // PPC64LE with BOOK3S_64 + 64K pages (Fedora default):
+    //   TASK_SIZE_USER64 = 4PB (52 bits) — absolute maximum
+    //   DEFAULT_MAP_WINDOW_USER64 = 128TB (47 bits) — where mappings actually go
+    //   STACK_TOP = DEFAULT_MAP_WINDOW_USER64 = 128TB
+    // All userspace mappings (libc, ld, stack, etc.) are within the 128TB window,
+    // so 47 bits is the correct value for find_free_memory and address space bounds.
     case ppc64le:
-      return 46;
+      return 47;
   }
 }
 

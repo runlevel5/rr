@@ -161,6 +161,10 @@ static inline const char* extract_file_name(const char* s) {
 #define PRELOAD_THREAD_LOCALS_ADDR (RR_PAGE_ADDR + PRELOAD_LIBRARY_PAGE_SIZE)
 #ifdef __aarch64__
 #define PRELOAD_THREAD_LOCAL_SCRATCH2_SIZE (1024 + 8 * 2)
+#elif defined(__powerpc64__)
+/* PPC64LE uses stub_scratch_2 to stash the instruction-type flag (sc vs scv)
+   between the stub entry and the alt-stack setup.  Only 8 bytes needed. */
+#define PRELOAD_THREAD_LOCAL_SCRATCH2_SIZE 8
 #else
 #define PRELOAD_THREAD_LOCAL_SCRATCH2_SIZE 0
 #endif
@@ -460,9 +464,9 @@ struct preload_thread_locals {
    */
   EMBED_STRUCT(rseq_info) rseq;
 };
-#if defined(__aarch64__) && (defined(RR_IMPLEMENT_PRELOAD) || \
-                             defined(RR_IMPLEMENT_AUDIT))
-// On aarch64, we the stub_scratch_2 offset is hardcoded in the syscallbuf code
+#if (defined(__aarch64__) || defined(__powerpc64__)) && \
+    (defined(RR_IMPLEMENT_PRELOAD) || defined(RR_IMPLEMENT_AUDIT))
+// stub_scratch_2 offset is hardcoded in the syscallbuf stub code
 _Static_assert(offsetof(struct preload_thread_locals, stub_scratch_2) == 8 * 13,
                "stub_scratch_2 offset mismatch");
 #endif

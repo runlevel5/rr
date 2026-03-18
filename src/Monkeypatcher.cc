@@ -565,9 +565,10 @@ static uint32_t encode_extended_jump_ppc64le(std::vector<uint32_t> &buff,
   return ret_idx;
 }
 
-// PPC64LE b/bl has a 26-bit signed immediate in units of 4 bytes (same as aarch64)
-constexpr int32_t ppc64le_b_max_offset = ((1 << 25) - 1) * 4;
-constexpr int32_t ppc64le_b_min_offset = (1 << 25) * -4;
+// PPC64LE b/bl has a 24-bit LI field; displacement = sign_extend(LI || 0b00)
+// giving a 26-bit signed byte offset range of -(2^25) to +(2^25 - 4), i.e. ±32MB.
+constexpr int32_t ppc64le_b_max_offset = (1 << 25) - 4;   // +0x1FFFFFC = +32MB
+constexpr int32_t ppc64le_b_min_offset = -(1 << 25);       // -0x2000000 = -32MB
 
 static remote_ptr<uint8_t> allocate_extended_jump_ppc64le(
     RecordTask* t, vector<Monkeypatcher::ExtendedJumpPage>& pages,
@@ -595,7 +596,10 @@ static remote_ptr<uint8_t> allocate_extended_jump_ppc64le(
   }
 
   if (!page) {
-    uint32_t required_space = 3 * page_size();
+    // On ppc64le with 64KB pages, gaps between mappings are often small
+    // (just 1 page). Don't require guard pages — the stubs are rx and
+    // being adjacent to other mappings is fine.
+    uint32_t required_space = page_size();
     remote_ptr<void> free_mem =
         t->vm()->find_free_memory(t, required_space,
                                   t->vm()->mapping_of(sc_ip).map.start());
@@ -604,8 +608,15 @@ static remote_ptr<uint8_t> allocate_extended_jump_ppc64le(
       return nullptr;
     }
 
-    remote_ptr<uint8_t> addr = (free_mem + page_size()).cast<uint8_t>();
+    // Use the free memory directly (no guard page offset).
+    remote_ptr<uint8_t> addr = free_mem.cast<uint8_t>();
     int64_t offset = addr - sc_ip;
+    LOG(debug) << "PPC64LE stub alloc: sc_ip=" << HEX(sc_ip.as_int())
+               << " free_mem=" << HEX(free_mem.as_int())
+               << " addr=" << HEX(addr.as_int())
+               << " offset=" << offset
+               << " min=" << patch_offset_min
+               << " max=" << patch_offset_max;
     if (offset > patch_offset_max || offset < patch_offset_min) {
       LOG(debug) << "Can't find space close enough for the jump";
       return nullptr;
@@ -641,8 +652,9 @@ static remote_ptr<uint8_t> allocate_extended_jump_ppc64le(
   // Fill in the return branch: b return_addr
   const uint64_t reverse_jump_addr = jump_addr.as_int() + ret_idx * 4;
   const int64_t reverse_offset = int64_t(return_addr - reverse_jump_addr);
-  const uint32_t offset_imm26 = (reverse_offset >> 2) & 0x03ffffff;
-  inst_buff[ret_idx] = 0x48000000 | offset_imm26; // b (unconditional)
+  // PPC b instruction: displacement is stored in bits 2-25 (LSB-0 numbering)
+  // as the raw byte offset (NOT divided by 4). Mask with 0x03FFFFFC.
+  inst_buff[ret_idx] = 0x48000000 | (uint32_t(reverse_offset) & 0x03FFFFFC);
 
   page->allocated += total_patch_size;
 
@@ -907,7 +919,12 @@ bool patch_syscall_with_hook_arch<PPC64LEArch>(Monkeypatcher& patcher,
   }
   LOG(debug) << "Allocated stub size " << inst_buff.size() * sizeof(uint32_t)
              << " bytes at " << extended_jump_start << " for syscall at "
-             << sc_ip;
+             << sc_ip << " hook_address=0x" << std::hex << hook.hook_address;
+  // Debug: dump the generated stub instructions
+  for (size_t i = 0; i < inst_buff.size(); i++) {
+    LOG(debug) << "  stub[" << i << "] @ " << (extended_jump_start + i * 4)
+               << " = 0x" << std::hex << inst_buff[i];
+  }
 
   auto total_patch_size = inst_buff.size() * 4;
   write_and_record_bytes(t, extended_jump_start, total_patch_size, &inst_buff[0]);
@@ -929,17 +946,62 @@ bool patch_syscall_with_hook_arch<PPC64LEArch>(Monkeypatcher& patcher,
     1 * 4 + 8
   };
 
-  intptr_t jump_offset = extended_jump_start - sc_ip;
+   intptr_t jump_offset = extended_jump_start - sc_ip;
   ASSERT(t, jump_offset <= ppc64le_b_max_offset && jump_offset >= ppc64le_b_min_offset)
       << "allocate_extended_jump_ppc64le didn't work";
 
-  const uint32_t offset_imm26 = (jump_offset >> 2) & 0x03ffffff;
-  const uint32_t b_inst = 0x48000000 | offset_imm26;
+  // PPC b instruction: displacement is stored in bits 2-25 (LSB-0) as the raw
+  // byte offset (NOT divided by 4, unlike aarch64). Mask with 0x03FFFFFC.
+  const uint32_t b_inst = 0x48000000 | (uint32_t(jump_offset) & 0x03FFFFFC);
+  LOG(debug) << "PPC64LE forward branch: sc_ip=" << sc_ip
+             << " jump_offset=0x" << std::hex << jump_offset
+             << " b_inst=0x" << b_inst
+             << " target=" << (sc_ip + jump_offset);
+
+  // POWER9 I-cache coherency fix: When writing instructions to a page that's
+  // mapped r-x, the kernel uses FOLL_FORCE which triggers COW (Copy-On-Write),
+  // allocating a new physical page. Although POWER9 has a coherent I-cache and
+  // the kernel does TLB invalidation, the CPU may still execute stale
+  // instructions from the I-cache. By mprotecting the page to rwx first, we
+  // avoid COW (the write goes to the original physical page), and the sc/rfid
+  // transitions from the mprotect syscalls provide context synchronization
+  // that flushes the instruction prefetch buffers.
+  remote_ptr<void> sc_page = floor_page_size(sc_ip.cast<void>());
+  {
+    AutoRemoteSyscalls remote(t);
+    // Make the page writable to avoid COW on the /proc/pid/mem write
+    remote.infallible_syscall_if_alive(syscall_number_for_mprotect(t->arch()),
+                                       sc_page, page_size(),
+                                       PROT_READ | PROT_WRITE | PROT_EXEC);
+  }
+
   bool ok = true;
   write_and_record_bytes(t, sc_ip, 4, &b_inst, &ok);
   if (!ok) {
-    LOG(warn) << "Couldn't write patch; errno=" << errno;
+    LOG(warn) << "Couldn't write forward branch patch at " << sc_ip << "; errno=" << errno;
+  } else {
+    // Read back the instruction to verify the write took effect
+    uint32_t readback = 0;
+    bool read_ok = true;
+    t->read_bytes_helper(sc_ip, sizeof(readback), &readback, &read_ok);
+    LOG(debug) << "PPC64LE forward branch readback at " << sc_ip
+               << ": wrote=0x" << std::hex << b_inst
+               << " read=0x" << readback
+               << " match=" << (readback == b_inst ? "YES" : "NO");
   }
+
+  {
+    AutoRemoteSyscalls remote(t);
+    // Restore original permissions
+    remote.infallible_syscall_if_alive(syscall_number_for_mprotect(t->arch()),
+                                       sc_page, page_size(),
+                                       PROT_READ | PROT_EXEC);
+  }
+
+  // Also need to update the address space mapping to reflect the permission
+  // changes (they went rwx then back to rx, so the final state is rx — same
+  // as the original).
+
   return ok;
 }
 
@@ -1175,8 +1237,8 @@ void unpatch_syscalls_arch<PPC64LEArch>(Monkeypatcher &patcher, Task *t) {
     ASSERT(t, reverse_offset <= ppc64le_b_max_offset &&
            reverse_offset >= ppc64le_b_min_offset)
       << "Cannot encode b instruction to jump back";
-    uint32_t offset_imm26 = (reverse_offset >> 2) & 0x03ffffff;
-    uint32_t binst = 0x48000000 | offset_imm26;
+    // PPC b instruction: displacement stored as raw byte offset in bits 2-25.
+    uint32_t binst = 0x48000000 | (uint32_t(reverse_offset) & 0x03FFFFFC);
     memcpy(&bytes[4], &binst, 4);
 
     t->write_bytes_helper(patch.first, 4 * 2, bytes);
@@ -1658,6 +1720,13 @@ bool Monkeypatcher::try_patch_syscall(RecordTask* t, bool entering_syscall, bool
   // the check for the syscall restart should prevent us from reaching here.
   ASSERT(t, ip.to_data_ptr<void>() < AddressSpace::rr_page_start() ||
             ip.to_data_ptr<void>() >= AddressSpace::rr_page_end());
+  // Note: We intentionally do NOT skip the rr vDSO clone region here.
+  // On ppc64le, the vDSO clone contains sc instructions for syscalls like
+  // clock_gettime. These MUST be patched to route through the syscallbuf,
+  // otherwise every clock_gettime call goes through SECCOMP/ptrace, causing
+  // scheduler starvation in multi-threaded applications (e.g., GUI apps
+  // that busy-wait on clock_gettime while other threads are blocked on
+  // ppoll/futex).
   if (tried_to_patch_syscall_addresses.count(ip) || is_jump_stub_instruction(ip, true)) {
     return false;
   }
@@ -2119,6 +2188,44 @@ void Monkeypatcher::patch_after_mmap(RecordTask* t, remote_ptr<void> start,
                                      size_t size, size_t offset_bytes, uint64_t prot,
                                      int child_fd, MmapMode mode) {
   const auto& map = t->vm()->mapping_of(start);
+
+  // On ppc64le, we must scan ALL executable pages for mftb instructions,
+  // including statically-linked binaries (e.g. Go programs) that won't match
+  // file_may_need_instrumentation(). PR_SET_TSC is not supported on current
+  // ppc64le kernels, so proactive patching is the only way to make mftb
+  // deterministic.
+  if (t->arch() == ppc64le && (prot & PROT_EXEC)) {
+    static const uint32_t mftb_mask = 0xfc1fffff;
+    static const uint32_t mftb_value_mfspr = 0x7c0c42a6; // mfspr rD,268
+    static const uint32_t mftb_value_mftb = 0x7c0c42e6;  // mftb rD (deprecated)
+    static const uint32_t tw_trap_le = 0x7FE00008;        // tw 31,0,0
+
+    std::vector<uint8_t> page_data(size);
+    bool ok = true;
+    t->read_bytes_helper(start, size, page_data.data(), &ok);
+    if (ok) {
+      for (size_t offset = 0; offset + 3 < size; offset += 4) {
+        uint32_t insn_word = page_data[offset] |
+                            (page_data[offset + 1] << 8) |
+                            (page_data[offset + 2] << 16) |
+                            (page_data[offset + 3] << 24);
+        if ((insn_word & mftb_mask) == mftb_value_mfspr ||
+            (insn_word & mftb_mask) == mftb_value_mftb) {
+          unsigned target_reg = (insn_word >> 21) & 31;
+          remote_ptr<void> patch_addr = start + offset;
+          remote_code_ptr code_addr = patch_addr.as_int();
+
+          LOG(debug) << "Patching mftb r" << target_reg << " at " << patch_addr
+                    << " with trap instruction (early scan)";
+
+          write_and_record_bytes(t, patch_addr, sizeof(tw_trap_le),
+                                &tw_trap_le);
+          patched_mftb_addresses[code_addr] = target_reg;
+        }
+      }
+    }
+  }
+
   if (!file_may_need_instrumentation(map)) {
     return;
   }
@@ -2203,7 +2310,9 @@ void Monkeypatcher::patch_after_mmap(RecordTask* t, remote_ptr<void> start,
       }
       break;
     case ppc64le:
-      // TODO: Add PPC64LE-specific monkeypatching if needed
+      // mftb scanning for ppc64le is done above (before the
+      // file_may_need_instrumentation check) so that statically-linked
+      // binaries are also scanned.
       break;
   }
 }

@@ -153,6 +153,26 @@ public:
    */
   std::map<remote_ptr<uint8_t>, patched_syscall> syscallbuf_stubs;
 
+  /**
+   * For ppc64le: addresses where we've replaced mftb instructions with
+   * trap instructions (tw 31,0,0). Maps the address to the target register
+   * number (0-31) that the original mftb would write.
+   */
+  std::map<remote_code_ptr, unsigned> patched_mftb_addresses;
+
+  /**
+   * Check if the given IP is at a patched mftb location.
+   * If so, returns the target register number (0-31).
+   * Returns -1 if not a patched mftb.
+   */
+  int get_patched_mftb_register(remote_code_ptr ip) const {
+    auto it = patched_mftb_addresses.find(ip);
+    if (it != patched_mftb_addresses.end()) {
+      return (int)it->second;
+    }
+    return -1;
+  }
+
 private:
   void patch_dl_runtime_resolve(RecordTask* t, ElfReader& reader,
                                 uintptr_t elf_addr, remote_ptr<void> map_start,
